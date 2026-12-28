@@ -135,18 +135,28 @@ python server/win_embed.py --dock "C:\path\to\sample.docx" --seconds=15
 
 ---
 
-## 常见问题与已知边界
+## 常见顾虑与透明声明（性能 / 隐私 / 适用场景 / 已知边界）
 
-1. **必须保持同级权限（UAC / UIPI）**
-   Antigravity App 与 WPS / Office 需同为普通用户权限启动。若单独为 WPS 开启了“以管理员身份运行”，Windows UIPI 会拦截跨权限窗口控制。
-2. **WPS 多标签合一特性**
-   新版 WPS 默认将所有文档合并到同一主窗口的标签页。顶栏随时提供 **「还原」** 按钮一键放回桌面独立窗口；点 **`✕`** 关闭默认仅解除吸附还原，不强杀 WPS 进程，避免误关桌面其他标签。
-3. **边缘像素对齐微调**
-   不同显示器 DPI 或主题下若边缘略有几像素偏差，可点击顶栏 **「微调」** 实时增减右/底/顶边距，调整结果会自动持久化保存。
-4. **极窄半屏 / 四分之一分屏下的宽度说明**
-   WPS 自身通过 `WM_GETMINMAXINFO` 限制了最小窗口宽度（约 600–700px）。在极窄分屏右侧栏下 WPS 可能略宽于右侧栏并向右溢出少许；拉宽窗口或点击「还原」即可。拖动主窗口或使用 Win11 顶部分屏条时，WPS 会自动临时隐藏并在松手瞬间贴回。
-5. **为什么不用 `SetParent` 真嵌入？**
-   Electron 单主窗口与 WPS/Office 强行 `SetParent` 极易导致焦点错乱、输入法失效、画面闪烁和 DPI 错位；改用无边框 Owner（`GWLP_HWNDPARENT`）+ 事件驱动位置同步是 Windows 下最稳定的工程方案。详见 [docs/architecture.md](docs/architecture.md)。
+### 1. 内存与 CPU 占用（同时开 Antigravity 和 WPS 会很重吗？）
+- **桥接插件本身极轻（约 `50–80 MB` 内存，CPU 占用接近 `0%`）**：
+  - Node MCP 服务（`dist/server.mjs`，零 `node_modules`）待机约 `30–50 MB`；
+  - Python Win32 引擎（`win_embed.py`，纯标准库 `ctypes`）采用**懒加载机制**——平时不点开文档时**完全不启动（`0 MB`）**，启动后仅占约 `15–25 MB`；
+  - 工作原理是纯 Win32 窗口位置同步（`SetWindowPos` + `GWLP_HWNDPARENT`），**不做截屏推流、不做像素转发、也不在 Electron 内二次解析文档**，几乎零额外 CPU / GPU 开销。
+- **真正吃内存的是两个宿主本体，并非桥接层**：Antigravity（Electron）与 WPS 本体确实各自需要数百 MB 内存，但本插件面向的是**原本就要边聊 AI 边看/改 Office 文档**的工作流——无论是否安装本插件，打开文档时 WPS 迟早都要运行，吸附进侧边栏的总内存与「单独开 WPS + 反复 `Alt+Tab` 切窗」几乎持平。
+- **适用人群说明**：如果你是纯写代码用户（例如习惯使用 Zed / Neovim 等极轻编辑器、几乎不接触 Word/Excel/PPT），完全没有必要安装本插件；本插件专为**高频读写、修改 Office / PDF 文档的 AI 协作场景**设计。
+
+### 2. 隐私、安全与防误关保障
+- **100% 纯本地离线运行**：插件零外网请求、零数据遥测、不上传任何文档内容；文档始终直接交由你本机的 WPS / Office 打开。
+- **无注入、无敏感全局钩子**：不使用 DLL 注入，不挂全局键盘钩子（`WH_KEYBOARD_LL`），仅调用标准用户态 Win32 窗口管理 API（`SetWinEventHook` / `SetWindowPos`）。
+- **防止留下“无边框孤儿窗口”**：吸附前会自动保存目标窗口的原始样式与坐标；一旦 Antigravity 退出或插件异常重启，看门狗会自动执行 `restore` 还原 WPS / Office 的边框和桌面独立状态。
+- **不强杀进程，保护未保存文档**：新版 WPS 默认多标签合一。顶栏随时提供 **「还原」** 一键放回桌面独立窗口；点 **`✕`** 关闭默认仅解除吸附还原，**不强杀 WPS 进程**，避免误关你在桌面打开的其他文档标签。
+
+### 3. 平台与系统已知边界
+1. **仅支持 Windows 10 / 11**：底层依赖 Win32 Owner 窗口吸附与 DWM API，暂不支持 macOS / Linux。
+2. **必须保持同级权限（UAC / UIPI）**：Antigravity App 与 WPS / Office 需同为普通用户权限启动。若单独为 WPS 开启了“以管理员身份运行”，Windows UIPI 会拦截跨权限窗口控制。
+3. **边缘像素对齐微调**：不同显示器 DPI 或主题下若边缘略有几像素偏差，可点击顶栏 **「微调」** 实时增减右/底/顶边距，调整结果会自动持久化保存。
+4. **极窄半屏 / 四分之一分屏下的宽度说明**：WPS 自身通过 `WM_GETMINMAXINFO` 限制了最小窗口宽度（约 600–700px）。在极窄分屏右侧栏下 WPS 可能略宽于右侧栏并向右溢出少许；拉宽窗口或点击「还原」即可。拖动主窗口或使用 Win11 顶部分屏条时，WPS 会自动临时隐藏并在松手瞬间贴回。
+5. **为什么不用 `SetParent` 真嵌入？**：Electron 单主窗口与 WPS/Office 强行 `SetParent` 极易导致焦点错乱、输入法失效、画面闪烁和 DPI 错位；改用无边框 Owner（`GWLP_HWNDPARENT`）+ 事件驱动位置同步是 Windows 下最稳定的工程方案。详见 [docs/architecture.md](docs/architecture.md)。
 
 ---
 
