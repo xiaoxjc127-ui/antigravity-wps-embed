@@ -21,7 +21,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const PY_WORKER = path.join(PLUGIN_ROOT, 'server', 'win_embed.py');
 const APP_HTML_PATH = path.join(PLUGIN_ROOT, 'dist', 'app.html');
 const APP_URI = 'ui://wps-embed/app.html';
-const VERSION = '1.5.0';
+const VERSION = '1.5.4';
 
 // All formats WPS Office natively renders & edits cleanly.
 // Strictly excludes Antigravity-native formats (.md, .txt, .json, .yaml, code, images, etc.).
@@ -806,6 +806,7 @@ registerAppTool(
       topBarCss: z.number().optional(),
       dpr: z.number().optional(),
       prefer: z.enum(['wps', 'office']).optional(),
+      autoMount: z.boolean().optional(),
     }),
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -824,6 +825,7 @@ registerAppTool(
       topBarCss: params.topBarCss ?? 40,
       dpr: params.dpr || 1.0,
       prefer: params.prefer || 'wps',
+      autoMount: Boolean(params.autoMount),
     }, 25000);
     const recent = res.ok ? await recordRecent(norm) : await readRecent();
     return {

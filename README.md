@@ -6,7 +6,7 @@
 
 **在 Windows 上将本机真实的 WPS Office（优先）或 Microsoft Office 窗口，以 Win32 无边框 Owner 吸附方式无缝嵌入 Google Antigravity App 右侧栏。**
 
-[中文](README.md) · [English](README_EN.md) · [架构设计](docs/architecture.md) · [下载 v1.5.0 绿色安装包](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest)
+[中文](README.md) · [English](README_EN.md) · [架构设计](docs/architecture.md) · [下载 v1.5.4 绿色安装包](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest)
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows)](https://github.com/xiaoxjc127-ui/antigravity-wps-embed)
 [![License](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
@@ -15,6 +15,9 @@
 [![Release](https://img.shields.io/github/v/release/xiaoxjc127-ui/antigravity-wps-embed?color=f97316)](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases)
 
 </div>
+
+> [!NOTE]
+> **项目初创阶段声明 & 问题反馈**：本项目目前仍处于早期快速迭代阶段，不同 Windows 版本、显示器 DPI 缩放、WPS / Microsoft Office 版本及多窗布局下可能会遇到较多边界 Bug。如在使用中发现任何异常，欢迎直接提交 [GitHub Issues](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/issues)，或发邮件反馈至 **[xiaoxjc127@gmail.com](mailto:xiaoxjc127@gmail.com)**（附上复现步骤或简短录屏将极大帮助快速修复）。
 
 ---
 
@@ -61,7 +64,9 @@
   - **保留 WPS 原生自绘完整度**：不对 WPS 强行剥离 `WS_CAPTION`，避免 Qt/DWM 顶部功能区变透明，同时显示时强制 `RedrawWindow` 首帧实色出图；
   - **拖动防穿帮 & 分栏跟手缩放**：拖动 Antigravity 主窗口（含 Win11 顶部分屏贴靠）期间自动临时隐藏 WPS、松手瞬间精准贴合；侧边栏内部分栏线拖动采用前沿 `requestAnimationFrame` + `SWP_ASYNCWINDOWPOS` 实时跟手缩放；
   - **切对话与同侧边栏多标签 0 闪现**：`EVENT_OBJECT_NAMECHANGE`（含通知前缀清洗）+ `IntersectionObserver` + `rAF` 帧心跳 + 非激活后台 Tab 延迟挂载；
-  - **高分屏与安全兜底**：Per-Monitor DPI v2、最大化工作区裁剪（`rcWork`）、顶栏实时「微调」像素边距持久化、宿主退出/异常自动 `restore` 还原原窗口边框。
+  - **精确面板定位（兼容最右侧「文件」栏）**：顶栏内置 `20×3px` 四色微定位标 + ~1ms 纯 `ctypes` GDI 条带识别，打开/收起最右侧「文件」目录栏或拖动分栏时都能精准锁定侧边栏真实 `(x, y)`，不遮挡文件树；
+  - **顶栏一键「吸附: 开 / 关」 & 原生按钮自然协同**：随时一键在侧边栏吸附与独立桌面窗口间切换（切对话再切回保持独立状态不误弹）；点击 WPS 自身最小化平滑转入隐藏态，点击 WPS 最大化顺势弹出为全屏独立窗口；点击 Antigravity 顶栏原生 `⋮` 三点菜单自动避让不遮挡；
+  - **高分屏与生命周期安全兜底**：Per-Monitor DPI v2、最大化工作区裁剪（`rcWork`）、顶栏实时「微调」像素边距持久化；关闭 Antigravity 时随宿主自动发送 `WM_CLOSE` 关闭吸附窗口（若有未保存改动仍会触发原生保存提示），插件热重启则安全还原窗口不误关文档。
 
 ---
 
@@ -91,7 +96,7 @@
 
 ### 方式一：下载绿色安装包（推荐，免 `npm install`）
 
-1. 前往 [Releases 页面](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest) 下载 **`wps-embed-v1.5.0-windows.zip`** 并解压；
+1. 前往 [Releases 页面](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest) 下载 **`wps-embed-v1.5.4-windows.zip`** 并解压；
 2. 在解压目录打开 PowerShell 运行一键安装脚本：
 
 ```powershell
@@ -101,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ### 方式二：PowerShell 一行在线安装
 
 ```powershell
-$zip="$env:TEMP\wps-embed.zip"; $dir="$env:TEMP\wps-embed-install"; Invoke-WebRequest -Uri "https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest/download/wps-embed-v1.5.0-windows.zip" -OutFile $zip; Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue; Expand-Archive -Path $zip -DestinationPath $dir -Force; & "$dir\install.ps1"
+$zip="$env:TEMP\wps-embed.zip"; $dir="$env:TEMP\wps-embed-install"; Invoke-WebRequest -Uri "https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest/download/wps-embed-v1.5.4-windows.zip" -OutFile $zip; Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue; Expand-Archive -Path $zip -DestinationPath $dir -Force; & "$dir\install.ps1"
 ```
 
 ### 方式三：从源码构建安装
@@ -142,21 +147,22 @@ python server/win_embed.py --dock "C:\path\to\sample.docx" --seconds=15
   - Node MCP 服务（`dist/server.mjs`，零 `node_modules`）待机约 `30–50 MB`；
   - Python Win32 引擎（`win_embed.py`，纯标准库 `ctypes`）采用**懒加载机制**——平时不点开文档时**完全不启动（`0 MB`）**，启动后仅占约 `15–25 MB`；
   - 工作原理是纯 Win32 窗口位置同步（`SetWindowPos` + `GWLP_HWNDPARENT`），**不做截屏推流、不做像素转发、也不在 Electron 内二次解析文档**，几乎零额外 CPU / GPU 开销。
-- **真正吃内存的是两个宿主本体，并非桥接层**：Antigravity（Electron）与 WPS 本体确实各自需要数百 MB 内存，但本插件面向的是**原本就要边聊 AI 边看/改 Office 文档**的工作流——无论是否安装本插件，打开文档时 WPS 迟早都要运行，吸附进侧边栏的总内存与「单独开 WPS + 反复 `Alt+Tab` 切窗」几乎持平。
+- **真正吃内存的是两个宿主本体，并非桥接层**：同时运行 Antigravity（Electron）与 WPS 本体，两者加起来的内存占用**通常会达到 `1 GB` 以上（且大头在 Antigravity 宿主本身，WPS 视文档体积额外占数百 MB）**。但本插件面向的是**原本就要边聊 AI 边看/改 Office 文档**的工作流——无论是否安装本插件，打开文档时 WPS 迟早都要运行，吸附进侧边栏的总内存与「单独开 WPS + 反复 `Alt+Tab` 切窗」几乎持平。
 - **适用人群说明**：如果你是纯写代码用户（例如习惯使用 Zed / Neovim 等极轻编辑器、几乎不接触 Word/Excel/PPT），完全没有必要安装本插件；本插件专为**高频读写、修改 Office / PDF 文档的 AI 协作场景**设计。
 
 ### 2. 隐私、安全与防误关保障
 - **100% 纯本地离线运行**：插件零外网请求、零数据遥测、不上传任何文档内容；文档始终直接交由你本机的 WPS / Office 打开。
 - **无注入、无敏感全局钩子**：不使用 DLL 注入，不挂全局键盘钩子（`WH_KEYBOARD_LL`），仅调用标准用户态 Win32 窗口管理 API（`SetWinEventHook` / `SetWindowPos`）。
 - **防止留下“无边框孤儿窗口”**：吸附前会自动保存目标窗口的原始样式与坐标；一旦 Antigravity 退出或插件异常重启，看门狗会自动执行 `restore` 还原 WPS / Office 的边框和桌面独立状态。
-- **不强杀进程，保护未保存文档**：新版 WPS 默认多标签合一。顶栏随时提供 **「还原」** 一键放回桌面独立窗口；点 **`✕`** 关闭默认仅解除吸附还原，**不强杀 WPS 进程**，避免误关你在桌面打开的其他文档标签。
+- **不强杀进程，保护未保存文档**：新版 WPS 默认多标签合一。顶栏随时提供 **「吸附: 开 / 关」** 一键在侧边栏吸附与独立桌面窗口间切换，不会强杀 WPS 进程；仅当关闭 Antigravity 或主动点击状态卡内「彻底关闭窗口」时才会发送标准 `WM_CLOSE`（若有未保存改动，WPS 仍会安全弹出保存提示）。
 
 ### 3. 平台与系统已知边界
 1. **仅支持 Windows 10 / 11**：底层依赖 Win32 Owner 窗口吸附与 DWM API，暂不支持 macOS / Linux。
 2. **必须保持同级权限（UAC / UIPI）**：Antigravity App 与 WPS / Office 需同为普通用户权限启动。若单独为 WPS 开启了“以管理员身份运行”，Windows UIPI 会拦截跨权限窗口控制。
 3. **边缘像素对齐微调**：不同显示器 DPI 或主题下若边缘略有几像素偏差，可点击顶栏 **「微调」** 实时增减右/底/顶边距，调整结果会自动持久化保存。
 4. **极窄半屏 / 四分之一分屏下的宽度说明**：WPS 自身通过 `WM_GETMINMAXINFO` 限制了最小窗口宽度（约 600–700px）。在极窄分屏右侧栏下 WPS 可能略宽于右侧栏并向右溢出少许；拉宽窗口或点击「还原」即可。拖动主窗口或使用 Win11 顶部分屏条时，WPS 会自动临时隐藏并在松手瞬间贴回。
-5. **为什么不用 `SetParent` 真嵌入？**：Electron 单主窗口与 WPS/Office 强行 `SetParent` 极易导致焦点错乱、输入法失效、画面闪烁和 DPI 错位；改用无边框 Owner（`GWLP_HWNDPARENT`）+ 事件驱动位置同步是 Windows 下最稳定的工程方案。详见 [docs/architecture.md](docs/architecture.md)。
+5. **界面语言说明**：当前插件侧边栏 UI 文案暂为简体中文（GitHub 文档提供中英双语），后续版本计划通过 Antigravity `hostContext.locale` 自动跟随系统语言切换中英文。
+6. **为什么不用 `SetParent` 真嵌入？**：Electron 单主窗口与 WPS/Office 强行 `SetParent` 极易导致焦点错乱、输入法失效、画面闪烁和 DPI 错位；改用无边框 Owner（`GWLP_HWNDPARENT`）+ 事件驱动位置同步是 Windows 下最稳定的工程方案。详见 [docs/architecture.md](docs/architecture.md)。
 
 ---
 

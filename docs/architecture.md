@@ -6,8 +6,8 @@
 
 ```text
 [Side-Pane MCP App (dist/app.html)]
-  ├─ Fixed 40px top control bar (File / Refresh / Hide / Fine-tune / Restore / Close)
-  ├─ Leading-edge rAF ResizeObserver + 450ms visibility heartbeat
+  ├─ Fixed 40px top control bar (File / Refresh / Hide / Fine-tune / Dock: ON-OFF) + 20×3px micro-beacon
+  ├─ Leading-edge rAF ResizeObserver + IntersectionObserver + 150ms rAF visibility heartbeat
   └─ MCP Apps SDK (app.callServerTool)
         ▼
 [Node.js MCP Server (dist/server.mjs)]
@@ -17,22 +17,24 @@
         ▼
 [Python stdlib Win32 Worker (server/win_embed.py)]
   ├─ Dynamic WPS registry shell\open\command detection (fallback to Microsoft Office)
-  ├─ Per-Monitor DPI Awareness v2 + DWMWA_EXTENDED_FRAME_BOUNDS + rcWork maximized clamp
-  ├─ Strips resizable frame, binds Owner (GWLP_HWNDPARENT), hides WPS shadow companions
-  ├─ SetWinEventHook (LOCATIONCHANGE / NAMECHANGE / MINIMIZE) + SWP_ASYNCWINDOWPOS fast sync
-  └─ Saves original style snapshot & auto-restores on exit / host termination
+  ├─ Per-Monitor DPI Awareness v2 + DWMWA_EXTENDED_FRAME_BOUNDS + ~1ms GDI micro-beacon pane-origin lock
+  ├─ Owner docking (GWLP_HWNDPARENT), hides WPS shadow companions, SetWindowPlacement atomic re-dock
+  ├─ Host & Target SetWinEventHook (LOCATIONCHANGE / NAMECHANGE / MOVESIZE / MINIMIZE / DESTROY)
+  └─ Detached-state persistence across conversation switches & clean WM_CLOSE on host exit
 ```
 
 ## Key Engineering Solutions
 
-1. **WPS Shadow Companion Cleanup (`KLiteMainWindowShadowBorder`)**
-   Modern WPS spawns an owned top-level layered drop-shadow window around `OpusApp`. Hiding only the main window leaves a visible vertical shadow line on screen. The worker tracks shadow/border windows owned by `target_hwnd` (or matching `KLiteMainWindowShadowBorder` on the same PID), hides them during dock/hide, and restores them on `restore_window`.
-2. **Zero-Glitch Window Drag, Tab Switch & Conversation Switch**
+1. **Pixel-Exact Pane Origin Locking (`find_topbar_beacon`)**
+   When Antigravity's far-right Files sidebar is toggled open, the aux pane is no longer flush with the right edge of the host window. A tiny `20×3 CSS px` 4-color micro-beacon at `(0, 0)` of `#topbar` is located via pure-`ctypes` GDI `BitBlt` (~1ms) on a narrow strip, giving exact physical `(x, y)` coordinates across any DPI and pane layout.
+2. **WPS Shadow Companion Cleanup (`KLiteMainWindowShadowBorder`)**
+   Modern WPS spawns an owned top-level layered drop-shadow window around `OpusApp`. Hiding only the main window leaves a visible vertical shadow line on screen. The worker tracks shadow/border windows owned by `target_hwnd` (or matching `KLiteMainWindowShadowBorder` on the same PID), hides them during dock/hide, and restores them on detach.
+3. **Zero-Glitch Window Drag, Tab Switch, Native Menu & Conversation Switch**
    - **Host Drag / Win11 Snap**: On `EVENT_SYSTEM_MOVESIZESTART` (or live left-button host rect movement), WPS hides immediately so Win11 Snap Layouts and window dragging never clip or lag; on `EVENT_SYSTEM_MOVESIZEEND` / mouse-up, WPS snaps crisply into the new bounds.
-   - **Sibling Tabs & Conversation Switch**: Antigravity destroys side-pane iframes without sending `ui/resource-teardown` and hides sibling tabs in-DOM. The worker hooks `EVENT_OBJECT_NAMECHANGE` (normalizing notification prefixes), while the frontend pairs `IntersectionObserver` + `requestAnimationFrame` heartbeats (0Hz when hidden) + deferred background attach to eliminate sibling-tab blinking and background-tab flashes.
-3. **Smooth Side-Pane Divider Resizing**
-   Frontend uses leading-edge `requestAnimationFrame` single-slot coalescing (zero trailing debounce), and the backend fast path uses `SWP_ASYNCWINDOWPOS` so WPS document relayout never stalls side-pane divider resizing.
-4. **Native WPS Styling & Repaint Integrity**
-   Modern WPS (`OpusApp`) is a Qt5/DWM custom-chrome window with no standard Windows titlebar; keeping its original `GWL_STYLE` intact while binding Owner (`GWLP_HWNDPARENT`), hiding `KLiteMainWindowShadowBorder`, and calling `RedrawWindow` on reveal prevents transparent ribbon glitches.
-5. **Registry Command Template Compatibility**
-   Instead of hardcoding WPS launch flags, `detect_wps()` reads the registered `shell\open\command` templates (`KWPS.Document.12`, `KET.Sheet.12`, `KWPP.Presentation.12`, `KWPS.PDF.9`, etc.) and substitutes `%1`, keeping compatibility across future WPS versions.
+   - **Native `⋮` Dropdown Auto-Avoidance**: Clicking Antigravity's native vertical-dots menu button immediately above `#topbar` temporarily hides WPS so the HTML menu (`Copy path` / `Download` / `Reveal`) is 100% visible, restoring automatically once dismissed.
+   - **Sibling Tabs & Conversation Switch**: Antigravity destroys side-pane iframes without sending `ui/resource-teardown` and hides sibling tabs in-DOM. The worker hooks `EVENT_OBJECT_NAMECHANGE` (normalizing notification prefixes), while the frontend pairs `IntersectionObserver` + `requestAnimationFrame` heartbeats (0Hz when hidden) + deferred background attach + server-side detached-state persistence (`autoMount`) to eliminate sibling-tab blinking and unwanted re-docking.
+4. **Native WPS Minimize, Maximize & Host-Exit Lifecycle**
+   - A dedicated target `SetWinEventHook` catches `EVENT_SYSTEM_MINIMIZESTART` at 0ms and cleanly hides (`SW_HIDE` without `SW_RESTORE`), avoiding Windows' `160×28px` minimized owned-window stub and flash; clicking WPS Maximize (`IsZoomed`) smoothly detaches it as a real maximized desktop window; re-docking clears `WPF_RESTORETOMAXIMIZED` via `SetWindowPlacement` for zero fullscreen flash.
+   - Hooking `EVENT_OBJECT_DESTROY` on the Antigravity host window closes docked windows cleanly via `WM_CLOSE` when Antigravity exits (while plugin hot-reloads still restore safely).
+5. **Smooth Side-Pane Divider Resizing & Registry Launch Templates**
+   Frontend uses leading-edge `requestAnimationFrame` single-slot coalescing (zero trailing debounce), backend uses `SWP_ASYNCWINDOWPOS`, and `detect_wps()` reads dynamic `shell\open\command` registry templates for forward compatibility across WPS versions.

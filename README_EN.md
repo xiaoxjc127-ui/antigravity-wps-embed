@@ -6,7 +6,7 @@
 
 **Embed real native WPS Office (priority) or Microsoft Office windows directly into the Google Antigravity App right side pane on Windows via borderless Win32 Owner docking.**
 
-[中文](README.md) · [English](README_EN.md) · [Architecture](docs/architecture.md) · [Download v1.5.0 Portable Zip](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest)
+[中文](README.md) · [English](README_EN.md) · [Architecture](docs/architecture.md) · [Download v1.5.4 Portable Zip](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest)
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows)](https://github.com/xiaoxjc127-ui/antigravity-wps-embed)
 [![License](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
@@ -15,6 +15,9 @@
 [![Release](https://img.shields.io/github/v/release/xiaoxjc127-ui/antigravity-wps-embed?color=f97316)](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases)
 
 </div>
+
+> [!NOTE]
+> **Early-Stage Project Notice & Bug Reports**: This project is in active early-stage development. Because Win32 window docking interacts with diverse Windows builds, HiDPI scales, and WPS / Microsoft Office versions, you may encounter edge-case bugs. If anything behaves unexpectedly, please open a [GitHub Issue](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/issues) or email **[xiaoxjc127@gmail.com](mailto:xiaoxjc127@gmail.com)** with reproduction steps or a short screen recording — every report helps!
 
 ---
 
@@ -61,7 +64,9 @@ Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side 
   - **Intact Custom-Chrome Repaint**: Preserves WPS's native Qt5/DWM `GWL_STYLE` (preventing transparent ribbon glitches) and forces `RedrawWindow` on reveal.
   - **Zero-Glitch Drag & Smooth Side-Pane Resizing**: Automatically hides WPS while dragging Antigravity (including Windows 11 Snap Layouts) and snaps back crisply on drop; internal side-pane divider resizing uses leading-edge `requestAnimationFrame` + non-blocking `SWP_ASYNCWINDOWPOS`.
   - **Zero Blinking on Sibling Tabs & Conversation Switch**: Combines `EVENT_OBJECT_NAMECHANGE`, `IntersectionObserver`, `rAF` heartbeats (0Hz when hidden), and deferred background-tab mounting.
-  - **HiDPI & Crash Safety**: Per-Monitor DPI Awareness v2, maximized monitor work-area clamping (`rcWork`), live pixel margin fine-tuning persisted across restarts, and automatic border restoration on exit or host termination.
+  - **Exact Pane-Origin Locking (Right Files Sidebar Ready)**: Uses a tiny `20×3px` top-bar micro-beacon + ~1ms pure-`ctypes` GDI strip scan so opening/resizing Antigravity's far-right Files sidebar never causes overlap.
+  - **One-Click `Dock: ON / OFF` & Native Button Harmony**: Toggle smoothly between docked side-pane and independent desktop window (detached state persists across conversation switches); clicking WPS Minimize cleanly hides without leaving a Win32 stub, clicking WPS Maximize detaches cleanly into a fullscreen desktop window, and clicking Antigravity's native `⋮` menu auto-hides WPS until dismissed.
+  - **HiDPI & Clean Lifecycle**: Per-Monitor DPI Awareness v2, maximized monitor work-area clamping (`rcWork`), live pixel margin fine-tuning persisted across restarts, clean `WM_CLOSE` when Antigravity exits (still respecting unsaved-change prompts), and automatic border restoration on plugin reload.
 
 ---
 
@@ -91,7 +96,7 @@ Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side 
 
 ### Option 1: Portable Release Zip (Recommended, No Build Needed)
 
-1. Download **`wps-embed-v1.5.0-windows.zip`** from [Releases](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest) and extract it.
+1. Download **`wps-embed-v1.5.4-windows.zip`** from [Releases](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest) and extract it.
 2. Run the installer in PowerShell from the extracted folder:
 
 ```powershell
@@ -101,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ### Option 2: One-Line PowerShell Install
 
 ```powershell
-$zip="$env:TEMP\wps-embed.zip"; $dir="$env:TEMP\wps-embed-install"; Invoke-WebRequest -Uri "https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest/download/wps-embed-v1.5.0-windows.zip" -OutFile $zip; Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue; Expand-Archive -Path $zip -DestinationPath $dir -Force; & "$dir\install.ps1"
+$zip="$env:TEMP\wps-embed.zip"; $dir="$env:TEMP\wps-embed-install"; Invoke-WebRequest -Uri "https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest/download/wps-embed-v1.5.4-windows.zip" -OutFile $zip; Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue; Expand-Archive -Path $zip -DestinationPath $dir -Force; & "$dir\install.ps1"
 ```
 
 ### Option 3: Build from Source
@@ -129,20 +134,21 @@ npm run build
   - The single-file Node MCP server (`dist/server.mjs`, zero runtime `node_modules`) uses ~`30–50 MB`.
   - The pure-stdlib Python Win32 worker (`win_embed.py`, `ctypes` only) is **lazily spawned** — it uses **`0 MB` until you actually open a document**, and ~`15–25 MB` once active.
   - Because docking uses native Win32 window positioning (`SetWindowPos` + `GWLP_HWNDPARENT`), there is **no screen-capture streaming, no pixel forwarding, and no duplicate JS document parsing inside Electron**.
-- **The real footprint comes from the two host apps, with virtually zero net increase**: Antigravity (Electron) and WPS each use a few hundred MB on their own, which is the exact same footprint as opening WPS in a separate window and `Alt+Tab`-ing back and forth.
+- **The real footprint comes from the two host apps, with virtually zero net increase**: Running Antigravity (Electron) and WPS together can easily exceed **`1 GB+` RAM combined** (with the majority coming from Antigravity itself and several hundred MB from WPS depending on document size). However, that is virtually identical to opening WPS in a separate desktop window and `Alt+Tab`-ing back and forth.
 - **Who this is (and isn't) for**: If you are a pure-code user running ultra-lightweight editors like Zed or Neovim and rarely touch Word/Excel/PPT, you don't need this plugin. `wps-embed` is built specifically for **AI-assisted document workflows** where WPS/Office would be open anyway.
 
 ### 2. Privacy, Safety & Crash Recovery
 - **100% Local & Offline**: Zero telemetry, zero outbound network requests, and zero cloud uploads. Your documents are opened directly by your local WPS/Office installation.
 - **No DLL Injection / No Global Keyboard Hooks**: Uses only standard user-mode Win32 window APIs (`SetWinEventHook`, `SetWindowPos`, `GWLP_HWNDPARENT`).
 - **No "Orphaned Frameless Windows"**: Original window styles and coordinates are saved before docking. If Antigravity closes or crashes, the watchdog automatically calls `restore` to put WPS/Office back on your desktop cleanly.
-- **Safe Detach Without Killing WPS**: Because modern WPS merges documents into one tabbed window, clicking **`✕`** only detaches/restores the window cleanly without force-killing WPS or risking unsaved desktop tabs. You can also click **Restore (`还原`)** anytime.
+- **Safe Detach Without Killing WPS**: Because modern WPS merges documents into one tabbed window, toggling **Dock: ON → OFF (`吸附: 开 / 关`)** detaches cleanly to your desktop without force-killing WPS or risking unsaved tabs. Standard `WM_CLOSE` is only sent when closing Antigravity or explicitly clicking "Close Window" (WPS still prompts if you have unsaved edits).
 
 ### 3. Platform & Known Limitations
 - **Windows 10 / 11 Only**: Relies on Win32 Owner docking (`GWLP_HWNDPARENT`) and DWM APIs; macOS and Linux are not supported.
 - **Same Privilege Level (UAC / UIPI)**: Run Antigravity and WPS/Office at the same standard user privilege level (do not run WPS elevated as Administrator).
 - **Live Pixel Margin Fine-Tuning**: If DPI scaling or themes leave a few pixels of offset, use the top-bar **Tune (`微调`)** control; offsets persist automatically.
 - **Narrow Quarter-Screen Snap**: WPS enforces a minimum window width (~600–700px via `WM_GETMINMAXINFO`). In very narrow split panes, WPS may slightly exceed the pane width.
+- **UI Language**: The side-pane control bar UI is currently in Simplified Chinese (while repository docs are bilingual). Automatic locale syncing via Antigravity's `hostContext.locale` (English / Chinese) is planned for an upcoming release.
 - **Why Owner Docking Instead of `SetParent`?** Forcing `SetParent` across Electron and WPS/Office causes focus/IME breakage, flickering, and HiDPI glitches. See [docs/architecture.md](docs/architecture.md) for details.
 
 ---

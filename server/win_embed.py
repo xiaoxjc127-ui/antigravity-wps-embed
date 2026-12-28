@@ -43,6 +43,7 @@ if sys.platform == "win32":
 # Win32 Constants & API Setup
 # ---------------------------------------------------------------------------
 user32 = ctypes.windll.user32
+gdi32 = ctypes.windll.gdi32
 kernel32 = ctypes.windll.kernel32
 try:
     dwmapi = ctypes.windll.dwmapi
@@ -74,6 +75,7 @@ WS_MAXIMIZEBOX = 0x00010000
 WS_POPUP = 0x80000000
 WS_CHILD = 0x40000000
 WS_VISIBLE = 0x10000000
+WS_MAXIMIZE = 0x01000000
 
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
@@ -115,6 +117,7 @@ EVENT_SYSTEM_MOVESIZESTART = 0x000A
 EVENT_SYSTEM_MOVESIZEEND = 0x000B
 EVENT_SYSTEM_MINIMIZESTART = 0x0016
 EVENT_SYSTEM_MINIMIZEEND = 0x0017
+EVENT_OBJECT_DESTROY = 0x8001
 EVENT_OBJECT_LOCATIONCHANGE = 0x800B
 EVENT_OBJECT_NAMECHANGE = 0x800C
 OBJID_WINDOW = 0
@@ -123,6 +126,45 @@ WINEVENT_SKIPOWNPROCESS = 0x0002
 
 # Virtual keys
 VK_LBUTTON = 0x01
+VK_ESCAPE = 0x1B
+
+# GDI screen strip capture (for micro-beacon pane-origin detection)
+SRCCOPY = 0x00CC0020
+DIB_RGB_COLORS = 0
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [
+        ("bmiHeader", BITMAPINFOHEADER),
+        ("bmiColors", wintypes.DWORD * 3),
+    ]
+
+
+class WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [
+        ("length", wintypes.UINT),
+        ("flags", wintypes.UINT),
+        ("showCmd", wintypes.UINT),
+        ("ptMinPosition", wintypes.POINT),
+        ("ptMaxPosition", wintypes.POINT),
+        ("rcNormalPosition", wintypes.RECT),
+    ]
 
 # Process Query
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -165,6 +207,12 @@ user32.IsIconic.restype = wintypes.BOOL
 user32.IsZoomed.argtypes = [wintypes.HWND]
 user32.IsZoomed.restype = wintypes.BOOL
 
+user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(WINDOWPLACEMENT)]
+user32.GetWindowPlacement.restype = wintypes.BOOL
+
+user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(WINDOWPLACEMENT)]
+user32.SetWindowPlacement.restype = wintypes.BOOL
+
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.ShowWindow.restype = wintypes.BOOL
 
@@ -182,6 +230,39 @@ user32.GetAsyncKeyState.restype = ctypes.c_short
 
 user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 user32.GetCursorPos.restype = wintypes.BOOL
+
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = wintypes.HDC
+
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.ReleaseDC.restype = ctypes.c_int
+
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+gdi32.DeleteDC.restype = wintypes.BOOL
+
+gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+
+gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteObject.restype = wintypes.BOOL
+
+gdi32.BitBlt.argtypes = [
+    wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+]
+gdi32.BitBlt.restype = wintypes.BOOL
+
+gdi32.GetDIBits.argtypes = [
+    wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+    ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+]
+gdi32.GetDIBits.restype = ctypes.c_int
 
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.PostMessageW.restype = wintypes.BOOL
@@ -493,6 +574,168 @@ def find_antigravity_hwnd():
     return candidates[0][1]
 
 
+def find_topbar_beacon(host_rect, pane_w_css, pane_h_css, scale):
+    """
+    Locate our iframe's 20x3 CSS px 4-color micro-beacon (#e11d48 | #0ea5e9 | #10b981 | #f59e0b)
+    inside a thin horizontal strip of the Antigravity window via pure ctypes GDI BitBlt (~1ms).
+    Returns exact physical screen (beacon_x, beacon_y) of the iframe's top-left corner, or None.
+    """
+    if not host_rect:
+        return None
+    hl, ht, hr, hb = host_rect
+    hw = hr - hl
+    hh = hb - ht
+    if hw < 300 or hh < 200:
+        return None
+
+    sc = float(scale) if scale and scale >= 0.75 else 1.0
+    if pane_h_css and pane_h_css >= 140:
+        approx_y = hb - int(round(pane_h_css * sc))
+        cap_y = max(ht + int(round(20 * sc)), approx_y - int(round(52 * sc)))
+        cap_bottom = min(hb, approx_y + int(round(52 * sc)))
+    else:
+        cap_y = ht + int(round(24 * sc))
+        cap_bottom = min(hb, ht + int(round(168 * sc)))
+
+    cap_x = hl
+    cap_w = hw
+    cap_h = cap_bottom - cap_y
+    if cap_w < 60 or cap_h < 12:
+        return None
+
+    screen_dc = None
+    mem_dc = None
+    hbmp = None
+    old_obj = None
+    try:
+        screen_dc = user32.GetDC(None)
+        if not screen_dc:
+            return None
+        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+        if not mem_dc:
+            return None
+        hbmp = gdi32.CreateCompatibleBitmap(screen_dc, cap_w, cap_h)
+        if not hbmp:
+            return None
+        old_obj = gdi32.SelectObject(mem_dc, hbmp)
+        if not gdi32.BitBlt(mem_dc, 0, 0, cap_w, cap_h, screen_dc, cap_x, cap_y, SRCCOPY):
+            return None
+
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = cap_w
+        bmi.bmiHeader.biHeight = -cap_h  # top-down DIB
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = 0  # BI_RGB
+
+        buf = (ctypes.c_ubyte * (cap_w * cap_h * 4))()
+        lines = gdi32.GetDIBits(mem_dc, hbmp, 0, cap_h, buf, ctypes.byref(bmi), DIB_RGB_COLORS)
+        if lines <= 0:
+            return None
+        raw = bytes(buf)
+    except Exception:
+        return None
+    finally:
+        if mem_dc and old_obj:
+            try:
+                gdi32.SelectObject(mem_dc, old_obj)
+            except Exception:
+                pass
+        if hbmp:
+            try:
+                gdi32.DeleteObject(hbmp)
+            except Exception:
+                pass
+        if mem_dc:
+            try:
+                gdi32.DeleteDC(mem_dc)
+            except Exception:
+                pass
+        if screen_dc:
+            try:
+                user32.ReleaseDC(None, screen_dc)
+            except Exception:
+                pass
+
+    stride = cap_w * 4
+    beacon_w = max(16, int(round(20.0 * sc)))
+    d0 = max(1, int(round(2.5 * sc)))
+    d1 = max(4, int(round(7.5 * sc)))
+    d2 = max(8, int(round(12.5 * sc)))
+    d3 = max(12, int(round(17.5 * sc)))
+    cy = max(1, int(round(1.5 * sc)))
+    step_x = max(2, int(round(2.5 * sc)))
+    step_y = max(1, int(round(1.2 * sc)))
+    max_walk_x = max(5, int(round(7.0 * sc)))
+    max_walk_y = max(3, int(round(4.5 * sc)))
+    max_rx = cap_w - beacon_w - 1
+    if max_rx <= 0:
+        return None
+
+    def is_red(o):
+        b, g, r = raw[o], raw[o + 1], raw[o + 2]
+        return r >= 165 and g <= 95 and b <= 125 and (r - g) >= 90
+
+    def is_blue(o):
+        b, g, r = raw[o], raw[o + 1], raw[o + 2]
+        return r <= 95 and g >= 105 and b >= 170 and (b - r) >= 90
+
+    def is_green(o):
+        b, g, r = raw[o], raw[o + 1], raw[o + 2]
+        return r <= 95 and g >= 125 and b >= 70 and (g - r) >= 55 and (g - b) >= 15
+
+    def is_amber(o):
+        b, g, r = raw[o], raw[o + 1], raw[o + 2]
+        return r >= 175 and 95 <= g <= 220 and b <= 95 and (r - b) >= 100
+
+    for ry in range(0, cap_h, step_y):
+        row_base = ry * stride
+        for rx in range(0, max_rx, step_x):
+            o = row_base + rx * 4
+            # Fast dual-mode reject: dark bg fails r>=165, light bg fails g<=95
+            if raw[o + 2] < 165 or raw[o + 1] > 95:
+                continue
+            if not is_red(o):
+                continue
+
+            # Walk left to exact start of red segment (left edge of iframe)
+            edge_x = rx
+            walk_left = 0
+            while edge_x > 0 and walk_left < max_walk_x:
+                if is_red(row_base + (edge_x - 1) * 4):
+                    edge_x -= 1
+                    walk_left += 1
+                else:
+                    break
+
+            if edge_x + d3 >= cap_w:
+                continue
+
+            # Walk up to exact top edge of red segment (top edge of iframe)
+            edge_y = ry
+            walk_up = 0
+            cx0 = edge_x + d0
+            while edge_y > 0 and walk_up < max_walk_y:
+                if is_red((edge_y - 1) * stride + cx0 * 4):
+                    edge_y -= 1
+                    walk_up += 1
+                else:
+                    break
+
+            sample_y = min(cap_h - 1, edge_y + cy)
+            s_base = sample_y * stride
+            if (
+                is_red(s_base + (edge_x + d0) * 4)
+                and is_blue(s_base + (edge_x + d1) * 4)
+                and is_green(s_base + (edge_x + d2) * 4)
+                and is_amber(s_base + (edge_x + d3) * 4)
+            ):
+                return (cap_x + edge_x, cap_y + edge_y)
+
+    return None
+
+
 # ---------------------------------------------------------------------------
 # WPS (Priority 1) & Microsoft Office (Fallback) Detection
 # ---------------------------------------------------------------------------
@@ -705,6 +948,11 @@ class DockController:
         self.target_suite = ""  # "wps" or "office"
         self.target_file = ""
 
+        # Remember user-detached window across iframe remounts (conversation switch) so we never auto-redock!
+        self.detached_hwnd = 0
+        self.detached_file = ""
+        self.detached_suite = ""
+
         # Original window state keyed by hwnd (never overwritten on re-dock)
         self.saved_states = {}
         # WPS companion shadow border HWNDs hidden while docked/hidden
@@ -716,6 +964,13 @@ class DockController:
         self.top_bar_css = 40.0
         self.dpr = 1.0
         self.fallback_ratio = 0.46
+
+        # Live detected pane origin offsets relative to Antigravity host rect (via GDI micro-beacon)
+        self.beacon_detected = False
+        self.pane_left_offset_px = None
+        self.pane_top_offset_px = None
+        self.pane_right_inset_px = None
+        self.last_beacon_scan_ts = 0.0
 
         # User-tunable fine margins (CSS px)
         self.margin_right_css = 2.0
@@ -733,6 +988,13 @@ class DockController:
         self.host_moving = False
         self.last_host_rect = None
         self.last_synced_rect = None
+        self.minimized_by_target = False
+        self.maximized_by_target = False
+        self.native_menu_open = False
+        self.native_menu_opened_ts = 0.0
+        self.native_menu_saw_release = False
+        self.native_menu_restore_at = 0.0
+        self._prev_lbtn_down = False
 
         # Background threads
         self._stop_event = threading.Event()
@@ -740,6 +1002,10 @@ class DockController:
         self._hook_thread_id = 0
         self._hook_handles = []
         self._hook_cb_ref = None
+        self._target_hook_thread = None
+        self._target_hook_thread_id = 0
+        self._target_hook_cb_ref = None
+        self._target_hook_pid = 0
         self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
         self._watchdog_thread.start()
 
@@ -787,12 +1053,19 @@ class DockController:
         with self.lock:
             target_alive = bool(self.target_hwnd and user32.IsWindow(self.target_hwnd))
             host_alive = bool(self.host_hwnd and user32.IsWindow(self.host_hwnd))
+            detached_alive = bool(self.detached_hwnd and user32.IsWindow(self.detached_hwnd))
+            if not detached_alive and self.detached_hwnd:
+                self.detached_hwnd = 0
+                self.detached_file = ""
+                self.detached_suite = ""
             return {
                 "attached": target_alive,
-                "suite": self.target_suite if target_alive else "",
-                "filePath": self.target_file if target_alive else "",
+                "suite": self.target_suite if target_alive else (self.detached_suite if detached_alive else ""),
+                "filePath": self.target_file if target_alive else (self.detached_file if detached_alive else ""),
                 "targetHwnd": self.target_hwnd if target_alive else 0,
                 "targetTitle": get_window_text(self.target_hwnd) if target_alive else "",
+                "detachedAlive": detached_alive,
+                "detachedFile": self.detached_file if detached_alive else "",
                 "hostHwnd": self.host_hwnd if host_alive else 0,
                 "hostTitle": get_window_text(self.host_hwnd) if host_alive else "",
                 "visible": self.currently_shown and target_alive,
@@ -802,6 +1075,8 @@ class DockController:
                     "bottom": self.margin_bottom_css,
                     "topExtra": self.margin_top_extra_css,
                 },
+                "beaconDetected": self.beacon_detected,
+                "paneRightInsetPx": self.pane_right_inset_px,
                 "lastRect": self.last_synced_rect,
             }
 
@@ -840,7 +1115,12 @@ class DockController:
             def callback(_h_hook, event, hwnd, id_object, _id_child, _thread, _time):
                 if hwnd != hwnd_to_watch:
                     return
-                if event in (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE) and id_object != OBJID_WINDOW:
+                if event in (EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE) and id_object != OBJID_WINDOW:
+                    return
+                if event == EVENT_OBJECT_DESTROY:
+                    # Antigravity main window closing -> immediately close & destroy docked WPS/Office window!
+                    with self.lock:
+                        self._close_targets_on_host_exit_locked()
                     return
                 if event == EVENT_OBJECT_NAMECHANGE:
                     # Antigravity window title changes immediately when switching conversations -> instant hide!
@@ -863,6 +1143,7 @@ class DockController:
                         if self.desired_visible and self.target_hwnd and user32.IsWindow(self.target_hwnd):
                             if not user32.IsIconic(self.host_hwnd):
                                 self.last_heartbeat = time.time()
+                                self._refresh_beacon_locked(force=True)
                                 self._sync_position_locked(show=True, async_pos=False)
                     return
                 if event == EVENT_SYSTEM_MINIMIZESTART:
@@ -905,19 +1186,171 @@ class DockController:
                 EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND,
                 None, cb, pid_to_watch, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             )
+            h4 = user32.SetWinEventHook(
+                EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY,
+                None, cb, pid_to_watch, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
             msg = wintypes.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
-            if h1:
-                user32.UnhookWinEvent(h1)
-            if h2:
-                user32.UnhookWinEvent(h2)
-            if h3:
-                user32.UnhookWinEvent(h3)
+            for hh in (h1, h2, h3, h4):
+                if hh:
+                    user32.UnhookWinEvent(hh)
 
         self._hook_thread = threading.Thread(target=hook_worker, daemon=True)
         self._hook_thread.start()
+
+    def _restart_target_event_hook(self, target_hwnd):
+        """Watch target WPS/Office HWND for 0ms minimize-intercept and maximize-detach."""
+        target_pid = get_window_pid(target_hwnd) if target_hwnd else 0
+        if target_pid == self._target_hook_pid and self._target_hook_thread_id:
+            return
+        if self._target_hook_thread_id:
+            try:
+                user32.PostThreadMessageW(self._target_hook_thread_id, WM_QUIT, 0, 0)
+            except Exception:
+                pass
+            self._target_hook_thread_id = 0
+        self._target_hook_pid = target_pid
+        if not target_pid:
+            return
+
+        def target_hook_worker():
+            self._target_hook_thread_id = kernel32.GetCurrentThreadId()
+
+            def cb(_h_hook, event, hwnd, id_object, _id_child, _thread, _time):
+                with self.lock:
+                    if not self.target_hwnd or int(hwnd) != int(self.target_hwnd):
+                        return
+                    if event == EVENT_OBJECT_LOCATIONCHANGE and id_object != OBJID_WINDOW:
+                        return
+                    if event == EVENT_SYSTEM_MINIMIZESTART:
+                        # 0ms minimize intercept: pure SW_HIDE (never SW_RESTORE while visible -> zero flash!)
+                        self._handle_target_minimized_locked()
+                        return
+                    if event == EVENT_OBJECT_LOCATIONCHANGE:
+                        if user32.IsIconic(self.target_hwnd):
+                            self._handle_target_minimized_locked()
+                        elif user32.IsZoomed(self.target_hwnd):
+                            # 0ms maximize intercept: smoothly detach as maximized desktop window (no snap-back flash!)
+                            self._detach_maximized_target_locked()
+
+            fn = WINEVENTPROC(cb)
+            self._target_hook_cb_ref = fn
+            th1 = user32.SetWinEventHook(
+                EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART,
+                None, fn, target_pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+            th2 = user32.SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
+                None, fn, target_pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+            for hh in (th1, th2):
+                if hh:
+                    user32.UnhookWinEvent(hh)
+
+        self._target_hook_thread = threading.Thread(target=target_hook_worker, daemon=True)
+        self._target_hook_thread.start()
+
+    def _handle_target_minimized_locked(self):
+        """Hide immediately on WPS/Office minimize WITHOUT calling SW_RESTORE (eliminates flash!)."""
+        self.desired_visible = False
+        self.minimized_by_target = True
+        self._apply_hide_locked()
+
+    def _detach_maximized_target_locked(self):
+        """When user clicks WPS/Office's own Maximize button, cleanly detach into a real maximized desktop window."""
+        hwnd = self.target_hwnd
+        if not hwnd or not user32.IsWindow(hwnd):
+            return
+        state = self.saved_states.pop(hwnd, None)
+        if state:
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(state["owner"]))
+            # Keep WS_MAXIMIZE bit so the window stays smoothly maximized without flashing!
+            cur_style = int(GetWindowLongPtrW(hwnd, GWL_STYLE))
+            restored_style = state["style"] | (cur_style & WS_MAXIMIZE) | WS_VISIBLE
+            SetWindowLongPtrW(hwnd, GWL_STYLE, LONG_PTR(restored_style))
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, LONG_PTR(state["exstyle"]))
+        else:
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(0))
+        self._restore_shadow_companions_locked(hwnd)
+        self.detached_hwnd = hwnd
+        self.detached_file = self.target_file
+        self.detached_suite = self.target_suite
+        self.target_hwnd = 0
+        self.target_suite = ""
+        self.desired_visible = False
+        self.currently_shown = False
+        self.minimized_by_target = False
+        self.maximized_by_target = True
+
+    def _close_targets_on_host_exit_locked(self):
+        """Immediately close docked WPS/Office windows when Antigravity exits (no desktop flash)."""
+        hwnds = set(self.saved_states.keys())
+        if self.target_hwnd:
+            hwnds.add(self.target_hwnd)
+        for hwnd in list(hwnds):
+            state = self.saved_states.pop(hwnd, None)
+            if not hwnd or not user32.IsWindow(hwnd):
+                continue
+            try:
+                self._hide_shadow_companions_locked(hwnd)
+                if user32.IsWindowVisible(hwnd):
+                    user32.ShowWindow(hwnd, SW_HIDE)
+                if state:
+                    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(state["owner"]))
+                    if self.target_suite != "wps":
+                        SetWindowLongPtrW(hwnd, GWL_STYLE, LONG_PTR(state["style"] & ~WS_VISIBLE))
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, LONG_PTR(state["exstyle"]))
+                else:
+                    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(0))
+                user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+        self.target_hwnd = 0
+        self.target_suite = ""
+        self.desired_visible = False
+        self.currently_shown = False
+        self.minimized_by_target = False
+        self.maximized_by_target = False
+
+    def _refresh_beacon_locked(self, force=False, min_interval=0.035):
+        """Scan Antigravity top strip for our 20x3px micro-beacon and update cached pane offsets."""
+        if not self.host_hwnd or not user32.IsWindow(self.host_hwnd):
+            return False
+        if user32.IsIconic(self.host_hwnd) or not user32.IsWindowVisible(self.host_hwnd):
+            return False
+        now = time.time()
+        if not force and (now - self.last_beacon_scan_ts) < min_interval:
+            return False
+        self.last_beacon_scan_ts = now
+
+        host_rect = get_window_rect(self.host_hwnd, use_dwm=True)
+        if not host_rect:
+            return False
+        hl, ht, hr, hb = host_rect
+        scale = self.dpr if self.dpr and self.dpr >= 0.75 else get_window_dpi_scale(self.host_hwnd)
+        pos = find_topbar_beacon(host_rect, self.pane_w_css, self.pane_h_css, scale)
+        if not pos:
+            return False
+        bx, by = pos
+        embed_w = int(round(self.pane_w_css * scale)) if self.pane_w_css >= 140 else 0
+        # Sanity guard: beacon must sit inside the host window
+        if bx < hl - 4 or bx > hr - 40 or by < ht or by > hb - 60:
+            return False
+        old_left = self.pane_left_offset_px
+        old_top = self.pane_top_offset_px
+        self.pane_left_offset_px = bx - hl
+        self.pane_top_offset_px = by - ht
+        if embed_w > 0:
+            self.pane_right_inset_px = max(0, hr - (bx + embed_w))
+        self.beacon_detected = True
+        return (old_left != self.pane_left_offset_px) or (old_top != self.pane_top_offset_px)
 
     def _compute_target_rect_locked(self):
         if not self.host_hwnd or not user32.IsWindow(self.host_hwnd):
@@ -938,21 +1371,35 @@ class DockController:
         top_extra = int(round(self.margin_top_extra_css * scale))
 
         if self.pane_w_css >= 180 and self.pane_h_css >= 160:
-            embed_w = int(round(self.pane_w_css * scale))
+            pane_w_px = int(round(self.pane_w_css * scale))
+            pane_h_px = int(round(self.pane_h_css * scale))
+            embed_w = max(160, pane_w_px - max(0, mr))
             embed_h = int(round(max(100.0, self.pane_h_css - self.top_bar_css - self.margin_top_extra_css) * scale))
             # Clamp inside host window so it never spills outside
             max_w = max(240, hw - int(round(40 * scale)))
             max_h = max(160, hh - int(round(72 * scale)))
             embed_w = min(embed_w, max_w)
             embed_h = min(embed_h, max_h)
-            x = hr - mr - embed_w
-            y = hb - mb - embed_h
-            # Keep below host title bar
-            min_y = ht + int(round((38 + self.top_bar_css) * scale)) + top_extra
-            if y < min_y:
-                diff = min_y - y
-                y = min_y
-                embed_h = max(120, embed_h - diff)
+
+            if self.beacon_detected and self.pane_left_offset_px is not None and self.pane_top_offset_px is not None:
+                # Pixel-exact anchor from iframe micro-beacon (works even when far-right Files sidebar is open!)
+                x = hl + self.pane_left_offset_px
+                pane_top = ht + self.pane_top_offset_px
+                y = pane_top + int(round(self.top_bar_css * scale)) + top_extra
+                pane_bottom = min(hb, pane_top + pane_h_px)
+                embed_h = max(120, pane_bottom - y - mb)
+                # If mr is negative (user explicitly nudged wider), expand rightward cleanly
+                if mr < 0:
+                    embed_w = min(max_w, pane_w_px - mr)
+            else:
+                x = hr - mr - embed_w
+                y = hb - mb - embed_h
+                # Keep below host title bar
+                min_y = ht + int(round((38 + self.top_bar_css) * scale)) + top_extra
+                if y < min_y:
+                    diff = min_y - y
+                    y = min_y
+                    embed_h = max(120, embed_h - diff)
         else:
             # Fallback before frontend reports ResizeObserver bounds
             embed_w = int(round(hw * self.fallback_ratio))
@@ -968,6 +1415,8 @@ class DockController:
                 embed_h = max(120, hb - mb - y)
         if x + embed_w > hr - mr:
             x = max(hl, hr - mr - embed_w)
+        if x < hl:
+            x = hl
 
         return (x, y, embed_w, embed_h)
 
@@ -1019,6 +1468,39 @@ class DockController:
                 user32.ShowWindow(sh, SW_SHOWNOACTIVATE)
             self.hidden_shadow_hwnds.discard(sh)
 
+    def _prepare_normal_placement_locked(self, hwnd, rect=None):
+        """
+        Atomically clear maximized/minimized state (and WPF_RESTORETOMAXIMIZED!) while hidden,
+        so re-docking a maximized-then-minimized window NEVER flashes fullscreen!
+        """
+        if not hwnd or not user32.IsWindow(hwnd):
+            return
+        if not (user32.IsIconic(hwnd) or user32.IsZoomed(hwnd)):
+            return
+        if rect:
+            x, y, w, h = rect
+        else:
+            computed = self._compute_target_rect_locked()
+            if computed:
+                x, y, w, h = computed
+            else:
+                x, y, w, h = 120, 80, 960, 720
+        wp = WINDOWPLACEMENT()
+        wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+        if user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+            wp.flags = 0  # Critical: clear WPF_RESTORETOMAXIMIZED (0x0002)
+            wp.showCmd = SW_HIDE
+            wp.rcNormalPosition = wintypes.RECT(int(x), int(y), int(x + w), int(y + h))
+            user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
+            # Clear WS_MAXIMIZE/WS_MINIMIZE bits if needed while staying hidden
+            if user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+                user32.ShowWindow(hwnd, SW_HIDE)
+                wp.showCmd = SW_SHOWNORMAL
+                user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
+                user32.ShowWindow(hwnd, SW_HIDE)
+        else:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+
     def _apply_borderless_and_owner_locked(self, hwnd, suite="wps"):
         if hwnd not in self.saved_states:
             orig_style = GetWindowLongPtrW(hwnd, GWL_STYLE)
@@ -1033,9 +1515,9 @@ class DockController:
                 "wasMaximized": bool(user32.IsZoomed(hwnd)),
             }
 
-        if user32.IsZoomed(hwnd):
-            user32.ShowWindow(hwnd, SW_RESTORE)
-            time.sleep(0.08)
+        if user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+            self._prepare_normal_placement_locked(hwnd)
+            time.sleep(0.04)
 
         # IMPORTANT: Modern WPS (Qt5/DWM custom chrome) already has no standard Windows titlebar.
         # Stripping WS_CAPTION/WS_THICKFRAME from WPS breaks its WM_NCCALCSIZE & DWM ribbon repaint
@@ -1080,6 +1562,10 @@ class DockController:
         if w < 160 or h < 120:
             self._apply_hide_locked()
             return False
+
+        if show and (user32.IsIconic(self.target_hwnd) or user32.IsZoomed(self.target_hwnd)):
+            # Atomically clear minimized/maximized state (+ WPF_RESTORETOMAXIMIZED) directly into docked rect -> zero flash!
+            self._prepare_normal_placement_locked(self.target_hwnd, rect=(x, y, w, h))
 
         was_visible = bool(user32.IsWindowVisible(self.target_hwnd))
 
@@ -1187,7 +1673,7 @@ class DockController:
         if not cmd:
             return None, "", "未在本机检测到 WPS Office 或 Microsoft Office。"
 
-        # Fast path: if this exact file is ALREADY open in our alive (possibly hidden) docked window, reuse instantly!
+        # Fast path 1: reuse alive docked window if this exact file is already open in it
         if (
             self.target_hwnd
             and user32.IsWindow(self.target_hwnd)
@@ -1199,11 +1685,23 @@ class DockController:
         ):
             return self.target_hwnd, chosen_suite, ""
 
+        # Fast path 2: reuse alive user-detached window (even if minimized!) without relaunching WPS (0 flash!)
+        if (
+            self.detached_hwnd
+            and user32.IsWindow(self.detached_hwnd)
+            and self.detached_suite == chosen_suite
+            and (
+                (self.detached_file and os.path.abspath(self.detached_file).lower() == file_path.lower())
+                or (file_stem and file_stem in get_window_text(self.detached_hwnd).lower())
+            )
+        ):
+            return self.detached_hwnd, chosen_suite, ""
+
         before_windows = {w["hwnd"]: w for w in list_visible_windows() if w["exe"] in target_exes}
 
-        # Check if the file is ALREADY open in an existing window
+        # Check if the file is ALREADY open in an existing window (including minimized windows!)
         for hwnd, w in before_windows.items():
-            if file_stem and file_stem in w["title"].lower() and w["width"] >= 400 and w["height"] >= 300:
+            if file_stem and file_stem in w["title"].lower() and (w["iconic"] or (w["width"] >= 400 and w["height"] >= 300)):
                 return hwnd, chosen_suite, ""
 
         # If we already have a docked WPS window alive, launching via WPS will open a new tab inside it
@@ -1273,8 +1771,26 @@ class DockController:
             return None, chosen_suite, f"已启动 {chosen_suite.upper()}，但在超时内未捕获到文档窗口句柄（请确认 WPS 未以管理员身份单独运行）。"
         return chosen_hwnd, chosen_suite, ""
 
-    def attach_file(self, file_path, pane_w_css=None, pane_h_css=None, top_bar_css=40, dpr=1.0, prefer="wps"):
+    def attach_file(self, file_path, pane_w_css=None, pane_h_css=None, top_bar_css=40, dpr=1.0, prefer="wps", auto_mount=False):
+        norm_target = os.path.abspath(file_path) if file_path else ""
         with self.lock:
+            # If Antigravity remounted the iframe on conversation switch-back, NEVER forcibly re-dock or flash
+            # a document that the user explicitly detached (Dock: OFF or WPS Maximize)!
+            if auto_mount and self.detached_file and norm_target:
+                if self.detached_hwnd and user32.IsWindow(self.detached_hwnd):
+                    if os.path.abspath(self.detached_file).lower() == norm_target.lower():
+                        return {
+                            "ok": True,
+                            "detachedByUser": True,
+                            "suite": self.detached_suite,
+                            "filePath": self.detached_file,
+                            "status": self.get_status(),
+                        }
+                else:
+                    self.detached_hwnd = 0
+                    self.detached_file = ""
+                    self.detached_suite = ""
+
             # If caller explicitly reports a hidden/collapsed iframe (width or height < 120),
             # never flash WPS over an inactive sibling tab!
             if pane_w_css is not None and pane_h_css is not None:
@@ -1294,6 +1810,8 @@ class DockController:
 
             if not self._ensure_host_locked(force_refresh=True):
                 return {"ok": False, "error": "未找到 Antigravity App 主窗口句柄，请确认 Antigravity 窗口未最小化。"}
+            # Scan beacon BEFORE launching WPS so a freshly spawned WPS window cannot occlude #topbar on frame 0
+            self._refresh_beacon_locked(force=True)
 
         # Launch outside lock so heartbeats/status don't block
         hwnd, suite, err = self._launch_and_find_window(file_path, prefer=prefer)
@@ -1305,14 +1823,23 @@ class DockController:
             if self.target_hwnd and self.target_hwnd != hwnd and user32.IsWindow(self.target_hwnd):
                 self._restore_hwnd_locked(self.target_hwnd)
 
+            self.detached_hwnd = 0
+            self.detached_file = ""
+            self.detached_suite = ""
             self.target_hwnd = hwnd
             self.target_suite = suite
             self.target_file = os.path.abspath(file_path)
             self.desired_visible = True
+            self.minimized_by_target = False
+            self.maximized_by_target = False
+            self.native_menu_open = False
+            self.native_menu_restore_at = 0.0
             self.last_heartbeat = time.time()
 
             self._ensure_host_locked()
+            self._restart_target_event_hook(hwnd)
             self.attached_host_title = normalize_host_title(get_window_text(self.host_hwnd))
+            self._refresh_beacon_locked(force=True)
             self._apply_borderless_and_owner_locked(hwnd, suite=suite)
             ok = self._sync_position_locked(show=True, frame_changed=(suite != "wps"), bring_front=True)
             return {
@@ -1325,6 +1852,8 @@ class DockController:
 
     def sync_bounds(self, pane_w_css=None, pane_h_css=None, top_bar_css=None, dpr=None, visible=True, fast=False):
         with self.lock:
+            prev_w = self.pane_w_css
+            prev_h = self.pane_h_css
             if pane_w_css is not None and float(pane_w_css) >= 0:
                 self.pane_w_css = float(pane_w_css)
             if pane_h_css is not None and float(pane_h_css) >= 0:
@@ -1334,10 +1863,52 @@ class DockController:
             if dpr is not None and float(dpr) > 0:
                 self.dpr = float(dpr)
 
+            size_changed = (abs(self.pane_w_css - prev_w) >= 1.0) or (abs(self.pane_h_css - prev_h) >= 1.0)
+
             if visible and self.pane_w_css >= 140 and self.pane_h_css >= 120:
                 self.last_heartbeat = time.time()
+                if self.maximized_by_target:
+                    # One-shot notify UI that user clicked WPS/Office's own Maximize button to pop it out
+                    self.maximized_by_target = False
+                    return {
+                        "ok": True,
+                        "fast": bool(fast),
+                        "attached": False,
+                        "visible": False,
+                        "userMaximized": True,
+                        "status": None if fast else self.get_status(),
+                    }
+                if self.target_hwnd and user32.IsWindow(self.target_hwnd):
+                    # Check target minimize/maximize BEFORE _sync_position_locked so heartbeat never fights user clicks!
+                    if user32.IsIconic(self.target_hwnd):
+                        self._handle_target_minimized_locked()
+                    elif user32.IsZoomed(self.target_hwnd):
+                        self._detach_maximized_target_locked()
+                        self.maximized_by_target = False
+                        return {
+                            "ok": True,
+                            "fast": bool(fast),
+                            "attached": False,
+                            "visible": False,
+                            "userMaximized": True,
+                            "status": None if fast else self.get_status(),
+                        }
+                if self.minimized_by_target:
+                    # User clicked WPS's own minimize button -> let UI enter clean userHidden state
+                    self.desired_visible = False
+                    if self.currently_shown:
+                        self._apply_hide_locked()
+                    alive = bool(self.target_hwnd and user32.IsWindow(self.target_hwnd))
+                    return {
+                        "ok": True,
+                        "fast": bool(fast),
+                        "attached": alive,
+                        "visible": False,
+                        "userMinimized": True,
+                        "status": None if fast else self.get_status(),
+                    }
                 self.desired_visible = True
-                if self.host_moving:
+                if self.host_moving or self.native_menu_open:
                     return {"ok": True, "fast": bool(fast), "attached": bool(self.target_hwnd), "visible": False}
                 if self.target_hwnd and user32.IsWindow(self.target_hwnd):
                     self._ensure_host_locked()
@@ -1345,6 +1916,11 @@ class DockController:
                         cur_title = normalize_host_title(get_window_text(self.host_hwnd))
                         if cur_title:
                             self.attached_host_title = cur_title
+                    # Re-locate exact pane origin via ~1ms GDI micro-beacon on resize, settle, or periodic check
+                    if size_changed or not fast or not self.beacon_detected:
+                        self._refresh_beacon_locked(force=(not fast), min_interval=0.03)
+                    else:
+                        self._refresh_beacon_locked(force=False, min_interval=0.32)
                     self._sync_position_locked(show=True, async_pos=bool(fast))
             else:
                 self.desired_visible = False
@@ -1370,7 +1946,10 @@ class DockController:
     def set_visibility(self, visible):
         with self.lock:
             self.desired_visible = bool(visible)
+            self.native_menu_open = False
+            self.native_menu_restore_at = 0.0
             if self.desired_visible:
+                self.minimized_by_target = False
                 self.last_heartbeat = time.time()
                 if self.target_hwnd and user32.IsWindow(self.target_hwnd):
                     self._ensure_host_locked()
@@ -1383,8 +1962,12 @@ class DockController:
         with self.lock:
             self._ensure_host_locked(force_refresh=True)
             self.last_heartbeat = time.time()
+            self.minimized_by_target = False
+            self.native_menu_open = False
+            self.native_menu_restore_at = 0.0
             if self.target_hwnd and user32.IsWindow(self.target_hwnd):
                 self.desired_visible = True
+                self._refresh_beacon_locked(force=True)
                 self._apply_borderless_and_owner_locked(self.target_hwnd, suite=self.target_suite)
                 self._sync_position_locked(show=True, frame_changed=(self.target_suite != "wps"), bring_front=True)
                 return {"ok": True, "status": self.get_status()}
@@ -1432,27 +2015,44 @@ class DockController:
     def restore_window(self):
         with self.lock:
             hwnd = self.target_hwnd
+            f_path = self.target_file
+            suite = self.target_suite
             ok = self._restore_hwnd_locked(hwnd)
+            if hwnd and user32.IsWindow(hwnd):
+                self.detached_hwnd = hwnd
+                self.detached_file = f_path
+                self.detached_suite = suite
             self.target_hwnd = 0
             self.target_suite = ""
             self.desired_visible = False
             self.currently_shown = False
+            self.minimized_by_target = False
+            self.maximized_by_target = False
             return {"ok": ok, "status": self.get_status()}
 
     def close_window(self, force_close=False):
         """Restore borders; optionally send WM_CLOSE (safe for Office; for WPS only if force_close)."""
         with self.lock:
-            hwnd = self.target_hwnd
-            suite = self.target_suite
+            hwnd = self.target_hwnd or (self.detached_hwnd if force_close else 0)
+            suite = self.target_suite or self.detached_suite
             if not hwnd or not user32.IsWindow(hwnd):
                 self.target_hwnd = 0
+                self.detached_hwnd = 0
+                self.detached_file = ""
+                self.detached_suite = ""
                 self.currently_shown = False
                 return {"ok": True, "status": self.get_status()}
-            self._restore_hwnd_locked(hwnd)
+            if hwnd == self.target_hwnd:
+                self._restore_hwnd_locked(hwnd)
             self.target_hwnd = 0
             self.target_suite = ""
+            self.detached_hwnd = 0
+            self.detached_file = ""
+            self.detached_suite = ""
             self.desired_visible = False
             self.currently_shown = False
+            self.minimized_by_target = False
+            self.maximized_by_target = False
             # For Office isolated instance or explicit force_close, send WM_CLOSE (WPS will still prompt if unsaved)
             if force_close or suite == "office":
                 user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
@@ -1471,12 +2071,29 @@ class DockController:
 
     def shutdown(self):
         self._stop_event.set()
-        self.restore_all()
-        if self._hook_thread_id:
-            try:
-                user32.PostThreadMessageW(self._hook_thread_id, WM_QUIT, 0, 0)
-            except Exception:
-                pass
+        # Distinguish Antigravity closing (close WPS immediately) vs plugin hot-reload (restore safely)
+        host_closing = False
+        if self.host_hwnd:
+            if not user32.IsWindow(self.host_hwnd) or not user32.IsWindowVisible(self.host_hwnd):
+                host_closing = True
+            else:
+                # Brief grace check in case Antigravity closes MCP server milliseconds before destroying HWND
+                for _ in range(4):
+                    time.sleep(0.03)
+                    if not user32.IsWindow(self.host_hwnd) or not user32.IsWindowVisible(self.host_hwnd):
+                        host_closing = True
+                        break
+        if host_closing:
+            with self.lock:
+                self._close_targets_on_host_exit_locked()
+        else:
+            self.restore_all()
+        for tid in (self._hook_thread_id, self._target_hook_thread_id):
+            if tid:
+                try:
+                    user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
+                except Exception:
+                    pass
 
     def _watchdog_loop(self):
         while not self._stop_event.wait(0.05):
@@ -1491,18 +2108,24 @@ class DockController:
                     self.desired_visible = False
                     continue
 
-                # 2. Host Antigravity window vanished -> auto-restore borders!
+                # 2. Host Antigravity window vanished -> immediately close & destroy docked WPS/Office!
                 if self.host_hwnd and not user32.IsWindow(self.host_hwnd):
-                    self._restore_hwnd_locked(self.target_hwnd)
-                    self.target_hwnd = 0
-                    self.currently_shown = False
-                    self.desired_visible = False
+                    self._close_targets_on_host_exit_locked()
                     continue
 
                 # 3. Host minimized or hidden -> hide docked window
                 if self.host_hwnd and (user32.IsIconic(self.host_hwnd) or not user32.IsWindowVisible(self.host_hwnd)):
                     if self.currently_shown:
                         self._apply_hide_locked()
+                    continue
+
+                # 3a. Backup check for target minimize/maximize (primary 0ms detection runs in target WinEventHook)
+                if user32.IsIconic(self.target_hwnd):
+                    if not self.minimized_by_target or self.currently_shown:
+                        self._handle_target_minimized_locked()
+                    continue
+                if user32.IsZoomed(self.target_hwnd):
+                    self._detach_maximized_target_locked()
                     continue
 
                 # 3b. Conversation switch fallback check (in case NAMECHANGE event was missed)
@@ -1513,22 +2136,78 @@ class DockController:
                         self._apply_hide_locked()
                         continue
 
-                # 3c. Lightweight header-click detector (zero global hooks):
-                # If user clicks Antigravity's top/tab bar (where close-tab X and collapse-pane live),
-                # tighten heartbeat timeout to ~0.28s for 1.2s -> near-instant hide with ZERO false flicker!
+                # 3c. Lightweight header-click & native "..." menu detector (zero global hooks):
+                # - Clicking Antigravity's native vertical-dots menu button (directly above #topbar on the right)
+                #   temporarily hides WPS so the HTML dropdown (Copy path / Download / Reveal) is 100% unobstructed.
+                # - Clicking any other top/tab header spot tightens heartbeat timeout to ~0.28s for fast pane-close hide.
                 now = time.time()
-                if self.currently_shown and self.last_host_rect:
-                    if user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
-                        pt = wintypes.POINT()
-                        if user32.GetCursorPos(ctypes.byref(pt)):
-                            hl, ht, hr, _hb = self.last_host_rect
-                            scale = self.dpr if self.dpr and self.dpr >= 0.75 else 1.0
-                            header_bottom = ht + int(round(125 * scale))
-                            if hl <= pt.x <= hr and ht <= pt.y <= header_bottom:
-                                self.last_header_click_ts = now
+                lbtn_down = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+                lbtn_just_pressed = lbtn_down and (not self._prev_lbtn_down)
+                self._prev_lbtn_down = lbtn_down
+
+                if self.last_host_rect and lbtn_down:
+                    pt = wintypes.POINT()
+                    if user32.GetCursorPos(ctypes.byref(pt)):
+                        hl, ht, hr, _hb = self.last_host_rect
+                        scale = self.dpr if self.dpr and self.dpr >= 0.75 else 1.0
+                        header_bottom = ht + int(round(125 * scale))
+                        if self.currently_shown and hl <= pt.x <= hr and ht <= pt.y <= header_bottom:
+                            self.last_header_click_ts = now
+                            # Native breadcrumb "..." button sits just above #topbar near the right edge of Antigravity
+                            if lbtn_just_pressed and not self.native_menu_open:
+                                pane_top = (
+                                    (ht + self.pane_top_offset_px)
+                                    if (self.beacon_detected and self.pane_top_offset_px is not None)
+                                    else (ht + int(round(92 * scale)))
+                                )
+                                dots_top = pane_top - int(round(44 * scale))
+                                dots_bottom = pane_top - int(round(2 * scale))
+                                dots_left = hr - int(round(120 * scale))
+                                dots_right = hr - int(round(68 * scale))
+                                if dots_left <= pt.x <= dots_right and dots_top <= pt.y <= dots_bottom:
+                                    self.native_menu_open = True
+                                    self.native_menu_opened_ts = now
+                                    self.native_menu_saw_release = False
+                                    self.native_menu_restore_at = 0.0
+                                    self._apply_hide_locked()
+                                    continue
+
+                # 3c-2. Auto-restore WPS after Antigravity's native "..." dropdown menu is dismissed
+                if self.native_menu_open:
+                    if not lbtn_down:
+                        self.native_menu_saw_release = True
+                    esc_pressed = bool(user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+                    if esc_pressed:
+                        self.native_menu_open = False
+                        self.native_menu_restore_at = 0.0
+                        if self.desired_visible and not user32.IsIconic(self.host_hwnd):
+                            self.last_heartbeat = now
+                            self._sync_position_locked(show=True, async_pos=False)
+                        continue
+                    if self.native_menu_saw_release and lbtn_just_pressed and self.native_menu_restore_at <= 0.0:
+                        # User clicked a menu item or clicked outside to dismiss -> restore shortly after release
+                        self.native_menu_restore_at = now + 0.24
+                    if self.native_menu_restore_at > 0.0 and (not lbtn_down) and now >= self.native_menu_restore_at:
+                        # If a Save-As modal dialog or Explorer opened from the menu, wait until focus returns to Antigravity
+                        fg = int(user32.GetForegroundWindow() or 0)
+                        if fg == int(self.host_hwnd):
+                            self.native_menu_open = False
+                            self.native_menu_restore_at = 0.0
+                            hb_fresh = self.last_heartbeat > 0 and (now - self.last_heartbeat) <= self.heartbeat_timeout_sec
+                            if self.desired_visible and hb_fresh and not user32.IsIconic(self.host_hwnd):
+                                self._sync_position_locked(show=True, async_pos=False)
+                        elif (now - self.native_menu_restore_at) > 20.0:
+                            self.native_menu_open = False
+                            self.native_menu_restore_at = 0.0
+                        continue
+                    if (now - self.native_menu_opened_ts) > 15.0:
+                        self.native_menu_open = False
+                        self.native_menu_restore_at = 0.0
+                        if self.desired_visible and not user32.IsIconic(self.host_hwnd):
+                            self._sync_position_locked(show=True, async_pos=False)
+                    continue
 
                 # 3d. Route B: hide WPS cleanly while dragging/resizing Antigravity main window; snap back on drop
-                lbtn_down = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
                 if not self.host_moving and lbtn_down and self.desired_visible and self.host_hwnd:
                     cur_r = get_window_rect(self.host_hwnd, use_dwm=True)
                     if cur_r and self.last_host_rect and cur_r != self.last_host_rect:
@@ -1541,6 +2220,7 @@ class DockController:
                         self.host_moving = False
                         if self.desired_visible and not user32.IsIconic(self.host_hwnd):
                             self.last_heartbeat = now
+                            self._refresh_beacon_locked(force=True)
                             self._sync_position_locked(show=True, async_pos=False)
                     else:
                         if self.currently_shown:
@@ -1557,10 +2237,14 @@ class DockController:
                         self._apply_hide_locked()
                         continue
 
-                # 5. Periodic position drift correction & shadow sweep
+                # 5. Periodic position drift correction, header-click layout re-anchor, & shadow sweep
                 if self.desired_visible and not self.host_moving:
                     cur_host_rect = get_window_rect(self.host_hwnd, use_dwm=True) if self.host_hwnd else None
-                    if not self.currently_shown or cur_host_rect != self.last_host_rect:
+                    beacon_moved = False
+                    if self.currently_shown and (now - self.last_header_click_ts) <= 0.7:
+                        # Right after clicking Antigravity topbar (e.g. toggling far-right Files sidebar), re-anchor fast
+                        beacon_moved = self._refresh_beacon_locked(force=False, min_interval=0.10)
+                    if not self.currently_shown or cur_host_rect != self.last_host_rect or beacon_moved:
                         self._sync_position_locked(show=True, async_pos=True)
                     elif self.target_suite == "wps":
                         self._hide_shadow_companions_locked(self.target_hwnd)
@@ -1606,6 +2290,7 @@ def run_worker(prefs_path=None):
                     top_bar_css=params.get("topBarCss", 40),
                     dpr=params.get("dpr", 1.0),
                     prefer=params.get("prefer", "wps"),
+                    auto_mount=bool(params.get("autoMount", False)),
                 )
             elif action == "sync":
                 res = ctrl.sync_bounds(

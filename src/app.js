@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'WPS Embed', version: '1.1.0' }, {});
+const app = new App({ name: 'WPS Embed', version: '1.5.4' }, {});
 
 const state = {
   prefer: 'wps',
@@ -26,6 +26,7 @@ const state = {
   lastEntrypointUri: '',
   pendingEntrypointTimer: null,
   pendingAttachPath: '',
+  pendingAutoMount: false,
   pendingEntrypoint: null,
 };
 
@@ -41,8 +42,7 @@ const els = {
   btnRefresh: $('btn-refresh'),
   btnToggleVis: $('btn-toggle-vis'),
   btnTune: $('btn-tune'),
-  btnRestore: $('btn-restore'),
-  btnClose: $('btn-close'),
+  btnDockToggle: $('btn-dock-toggle'),
   valRight: $('val-right'),
   valBottom: $('val-bottom'),
   valTop: $('val-top'),
@@ -51,6 +51,8 @@ const els = {
   dockedCard: $('docked-card'),
   dockedStateText: $('docked-state-text'),
   dockedMeta: $('docked-meta'),
+  dockedHint: $('docked-hint'),
+  btnCardDock: $('btn-card-dock'),
   btnCardShow: $('btn-card-show'),
   btnCardRefresh: $('btn-card-refresh'),
   btnCardRestore: $('btn-card-restore'),
@@ -208,14 +210,23 @@ function render() {
   els.fileTitle.title = state.filePath || '';
 
   // Buttons
-  els.btnPicker.classList.toggle('active', state.pickerOpen && state.attached);
-  els.btnPicker.textContent = state.attached && state.pickerOpen ? '返回文档' : '文件';
+  const hasDoc = Boolean(state.filePath);
+  els.btnPicker.classList.toggle('active', state.pickerOpen && (state.attached || hasDoc));
+  els.btnPicker.textContent = (state.attached || hasDoc) && state.pickerOpen ? '返回文档' : '文件';
   els.btnRefresh.disabled = !state.attached || state.busy;
   els.btnToggleVis.disabled = !state.attached || state.busy;
   els.btnToggleVis.textContent = state.userHidden ? '显示' : '隐藏';
   els.btnTune.classList.toggle('active', state.tuneOpen);
-  els.btnRestore.disabled = !state.attached || state.busy;
-  els.btnClose.disabled = !state.attached || state.busy;
+  els.btnDockToggle.disabled = (!state.attached && !hasDoc) || state.busy;
+  if (state.attached) {
+    els.btnDockToggle.textContent = '吸附: 开';
+    els.btnDockToggle.className = 'btn btn-dock-on';
+    els.btnDockToggle.title = '点击关闭吸附（恢复为桌面独立窗口）';
+  } else {
+    els.btnDockToggle.textContent = '吸附: 关';
+    els.btnDockToggle.className = 'btn btn-dock-off';
+    els.btnDockToggle.title = hasDoc ? '点击开启吸附（将当前文档重新吸回侧边栏）' : '请先打开一个文档';
+  }
 
   // Tune bar
   els.tuneBar.classList.toggle('hidden', !state.tuneOpen);
@@ -223,9 +234,10 @@ function render() {
   els.valBottom.textContent = String(state.margins.bottom ?? 2);
   els.valTop.textContent = String(state.margins.topExtra ?? 0);
 
-  // Panels: hide browser completely while opening/attached so clicked chat files open directly without flashing folder tree
+  // Panels: keep status card visible when attached OR detached with a remembered doc (unless user opened file picker)
   const showBrowser = state.pickerOpen && !state.busy;
-  els.dockedCard.classList.toggle('hidden', !state.attached || showBrowser);
+  const showCard = (state.attached || hasDoc) && !showBrowser;
+  els.dockedCard.classList.toggle('hidden', !showCard);
   els.browserPanel.classList.toggle('hidden', !showBrowser);
 
   if (state.attached) {
@@ -233,7 +245,19 @@ function render() {
       ? '吸附窗口已临时隐藏'
       : `${state.suite === 'office' ? 'Microsoft Office' : 'WPS Office'} 窗口已吸附在下方区域`;
     els.dockedMeta.textContent = state.fileName;
+    els.dockedHint.textContent = '如果窗口未显示或边缘略有偏差，可点击右上角「刷新」或「微调」；点击「吸附: 开」随时放回桌面独立窗口。';
+    els.btnCardDock.classList.add('hidden');
     els.btnCardShow.classList.toggle('hidden', !state.userHidden);
+    els.btnCardRefresh.classList.remove('hidden');
+    els.btnCardRestore.classList.remove('hidden');
+  } else if (hasDoc) {
+    els.dockedStateText.textContent = '当前已关闭吸附（独立窗口模式）';
+    els.dockedMeta.textContent = state.fileName;
+    els.dockedHint.textContent = '文档当前以独立桌面窗口运行（可自由最大化/最小化）；随时点击「开启吸附」或右上角「吸附: 关」即可一键吸回侧边栏。';
+    els.btnCardDock.classList.remove('hidden');
+    els.btnCardShow.classList.add('hidden');
+    els.btnCardRefresh.classList.add('hidden');
+    els.btnCardRestore.classList.add('hidden');
   }
 
   // Env pills
@@ -340,7 +364,7 @@ async function callTool(name, args = {}) {
   return res?.structuredContent || {};
 }
 
-async function openAndAttach(filePath) {
+async function openAndAttach(filePath, { autoMount = false } = {}) {
   if (!filePath || !filePath.trim()) return;
   const targetPath = filePath.trim();
   state.filePath = targetPath;
@@ -351,6 +375,7 @@ async function openAndAttach(filePath) {
   // defer docking until the user actually switches to this tab!
   if (!isPaneActuallyVisible()) {
     state.pendingAttachPath = targetPath;
+    state.pendingAutoMount = autoMount;
     state.busy = false;
     state.pickerOpen = false;
     render();
@@ -358,16 +383,20 @@ async function openAndAttach(filePath) {
   }
 
   state.pendingAttachPath = '';
+  state.pendingAutoMount = false;
   state.busy = true;
   state.userHidden = false;
   state.pickerOpen = false;
-  showBanner(`正在用 ${state.prefer === 'office' ? 'Office' : 'WPS'} 直接打开并吸附 ${state.fileName}...`, 'info');
+  if (!autoMount) {
+    showBanner(`正在用 ${state.prefer === 'office' ? 'Office' : 'WPS'} 直接打开并吸附 ${state.fileName}...`, 'info');
+  }
   render();
 
   try {
     const bounds = getBoundsPayload(true);
     if (!bounds.visible || bounds.paneWidthCss < 140 || bounds.paneHeightCss < 120) {
       state.pendingAttachPath = targetPath;
+      state.pendingAutoMount = autoMount;
       return;
     }
     const data = await callTool('app_attach_file', {
@@ -377,9 +406,21 @@ async function openAndAttach(filePath) {
       topBarCss: bounds.topBarCss,
       dpr: bounds.dpr,
       prefer: state.prefer,
+      autoMount,
     });
     if (data.deferred) {
       state.pendingAttachPath = targetPath;
+      state.pendingAutoMount = autoMount;
+      return;
+    }
+    if (data.detachedByUser) {
+      // User had previously detached this document (Dock: OFF or Maximized); respect it with ZERO flash!
+      state.attached = false;
+      state.visible = false;
+      state.userHidden = false;
+      state.pickerOpen = false;
+      if (data.status) applyStatusFromServer(data.status);
+      showBanner('', 'info');
       return;
     }
     if (data.recent) state.recent = data.recent;
@@ -427,7 +468,7 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
   // Tier 1 & 2: Server already located the real local file on disk (best: edits save directly back!)
   if (verifiedLocalPath) {
     els.pathInput.value = verifiedLocalPath;
-    await openAndAttach(verifiedLocalPath);
+    await openAndAttach(verifiedLocalPath, { autoMount: true });
     return;
   }
 
@@ -443,7 +484,7 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
     const loc = await callTool('app_locate_file', { fileName });
     if (loc?.ok && loc.filePath) {
       els.pathInput.value = loc.filePath;
-      await openAndAttach(loc.filePath);
+      await openAndAttach(loc.filePath, { autoMount: true });
       return;
     }
 
@@ -464,7 +505,7 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
       throw new Error(ingested?.error || '缓存文件失败');
     }
     els.pathInput.value = ingested.filePath;
-    await openAndAttach(ingested.filePath);
+    await openAndAttach(ingested.filePath, { autoMount: true });
   } catch (err) {
     state.busy = false;
     state.pickerOpen = true;
@@ -504,6 +545,21 @@ async function syncBounds(visibleOverride, fast = false) {
   try {
     const payload = { ...getBoundsPayload(visibleOverride), fast };
     const data = await callTool('app_sync_bounds', payload);
+    if (data.userMaximized) {
+      state.attached = false;
+      state.visible = false;
+      state.userHidden = false;
+      state.pickerOpen = false;
+      showBanner('已顺势将窗口弹出最大化为独立桌面窗口，随时点击右上角「吸附: 关」或下方「开启吸附」一键吸回。', 'info');
+      render();
+      return;
+    }
+    if (data.userMinimized) {
+      state.userHidden = true;
+      state.visible = false;
+      render();
+      return;
+    }
     if (data.status) {
       const wasAttached = state.attached;
       applyStatusFromServer(data.status);
@@ -550,18 +606,20 @@ els.dirDetails.addEventListener('toggle', () => {
 });
 
 els.btnPicker.addEventListener('click', async () => {
-  if (!state.attached) {
+  if (!state.attached && !state.filePath) {
     state.pickerOpen = true;
     render();
     return;
   }
   state.pickerOpen = !state.pickerOpen;
   render();
-  if (state.pickerOpen) {
-    await setVisibility(false);
-  } else if (!state.userHidden) {
-    await syncBounds(true);
-    render();
+  if (state.attached) {
+    if (state.pickerOpen) {
+      await setVisibility(false);
+    } else if (!state.userHidden) {
+      await syncBounds(true);
+      render();
+    }
   }
 });
 
@@ -608,46 +666,46 @@ els.btnTuneReset.addEventListener('click', async () => {
   render();
 });
 
-els.btnRestore.addEventListener('click', async () => {
-  const data = await callTool('app_restore_window', {});
-  if (data.status) applyStatusFromServer(data.status);
-  state.attached = false;
-  state.pickerOpen = true;
-  state.userHidden = false;
-  showBanner('已还原为桌面独立窗口。', 'info');
-  render();
-});
+async function toggleDock() {
+  if (state.busy) return;
+  if (state.attached) {
+    // Dock: ON -> OFF (cleanly restore to independent desktop window, keeping filePath for 1-click re-dock!)
+    const data = await callTool('app_restore_window', {});
+    if (data.status) applyStatusFromServer(data.status);
+    state.attached = false;
+    state.visible = false;
+    state.pickerOpen = false;
+    state.userHidden = false;
+    showBanner('已关闭吸附并还原为桌面独立窗口，随时可点「吸附: 关」重新吸回侧边栏。', 'info');
+    render();
+  } else if (state.filePath) {
+    // Dock: OFF -> ON (1-click re-dock directly into side pane!)
+    await openAndAttach(state.filePath, { autoMount: false });
+  }
+}
 
-els.btnClose.addEventListener('click', async () => {
-  const data = await callTool('app_close_window', { forceClose: false });
-  if (data.status) applyStatusFromServer(data.status);
-  state.attached = false;
-  state.pickerOpen = true;
-  state.userHidden = false;
-  showBanner(
-    state.suite === 'wps'
-      ? '已解除吸附并将 WPS 还原（为避免误关外部多标签文档，未强杀 WPS；如需直接关闭可点“彻底关闭窗口”）。'
-      : '已关闭预览窗口。',
-    'info'
-  );
-  render();
+els.btnDockToggle.addEventListener('click', toggleDock);
+els.btnCardDock.addEventListener('click', () => {
+  if (state.filePath) openAndAttach(state.filePath, { autoMount: false });
 });
 
 els.btnCardShow.addEventListener('click', async () => {
   state.userHidden = false;
   state.pickerOpen = false;
   render();
+  await setVisibility(true);
   await syncBounds(true);
 });
 els.btnCardRefresh.addEventListener('click', () => els.btnRefresh.click());
-els.btnCardRestore.addEventListener('click', () => els.btnRestore.click());
+els.btnCardRestore.addEventListener('click', toggleDock);
 els.btnCardForceClose.addEventListener('click', async () => {
   const data = await callTool('app_close_window', { forceClose: true });
   if (data.status) applyStatusFromServer(data.status);
   state.attached = false;
+  state.visible = false;
   state.pickerOpen = true;
   state.userHidden = false;
-  showBanner('已发送关闭指令并还原窗口样式。', 'info');
+  showBanner('已发送关闭指令并退出文档窗口。', 'info');
   render();
 });
 
@@ -722,8 +780,10 @@ function flushDeferredAttachIfVisible() {
   }
   if (state.pendingAttachPath) {
     const p = state.pendingAttachPath;
+    const am = Boolean(state.pendingAutoMount);
     state.pendingAttachPath = '';
-    openAndAttach(p);
+    state.pendingAutoMount = false;
+    openAndAttach(p, { autoMount: am });
   }
 }
 
@@ -835,7 +895,7 @@ app.ontoolresult = (result) => {
 
   if (sc.mode === 'file' && sc.filePath) {
     els.pathInput.value = sc.filePath;
-    openAndAttach(sc.filePath);
+    openAndAttach(sc.filePath, { autoMount: true });
     return;
   }
 

@@ -27,6 +27,7 @@ html, body {
 
 /* Top Control Bar (40px fixed) */
 .topbar {
+  position: relative;
   height: 40px;
   min-height: 40px;
   display: flex;
@@ -38,6 +39,28 @@ html, body {
   border-bottom: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
   user-select: none;
 }
+
+/* 20x3px micro-beacon at exact top-left (0,0) of iframe for pixel-exact Win32 pane origin detection */
+.dock-beacon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 3px;
+  display: flex;
+  pointer-events: none;
+  z-index: 5;
+}
+.dock-beacon span {
+  width: 5px;
+  height: 3px;
+  display: block;
+  flex-shrink: 0;
+}
+.dock-beacon span:nth-child(1) { background: #e11d48; }
+.dock-beacon span:nth-child(2) { background: #0ea5e9; }
+.dock-beacon span:nth-child(3) { background: #10b981; }
+.dock-beacon span:nth-child(4) { background: #f59e0b; }
 
 .topbar-left {
   display: flex;
@@ -147,6 +170,27 @@ html, body {
 .btn-danger {
   border-color: rgba(239, 68, 68, 0.4);
   color: #f87171;
+}
+
+.btn-dock-on {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.5);
+  color: #22c55e;
+  font-weight: 600;
+}
+
+.btn-dock-on:hover:not(:disabled) {
+  background: rgba(34, 197, 94, 0.26);
+}
+
+.btn-dock-off {
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.btn-dock-off:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.16);
 }
 
 .btn.active {

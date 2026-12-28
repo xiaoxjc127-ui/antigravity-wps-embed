@@ -10,6 +10,8 @@
   <div id="root">
     <!-- Top Control Bar (always visible above docked WPS/Office window) -->
     <header id="topbar" class="topbar">
+      <!-- 20x3px 4-color micro-beacon at exact (0,0) of iframe so Win32 engine locks to true pane X/Y even with right Files sidebar open -->
+      <div class="dock-beacon" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       <div class="topbar-left">
         <span id="suite-badge" class="badge badge-idle">WPS</span>
         <span id="status-dot" class="dot dot-idle" title="未吸附"></span>
@@ -20,8 +22,7 @@
         <button id="btn-refresh" class="btn" title="重新校准贴合位置" disabled>刷新</button>
         <button id="btn-toggle-vis" class="btn" title="临时隐藏/显示吸附窗口" disabled>隐藏</button>
         <button id="btn-tune" class="btn" title="实时微调边缘贴合像素">微调</button>
-        <button id="btn-restore" class="btn btn-accent" title="恢复为桌面独立窗口" disabled>还原</button>
-        <button id="btn-close" class="btn btn-danger" title="解除吸附/关闭预览" disabled>✕</button>
+        <button id="btn-dock-toggle" class="btn btn-dock-off" title="开启或关闭侧边栏窗口吸附" disabled>吸附: 关</button>
       </div>
     </header>
 
@@ -62,9 +63,10 @@
           如果 WPS 窗口未显示或位置略有偏差，可点击右上角「刷新」或「微调」实时校准；点击「还原」随时放回桌面独立窗口。
         </p>
         <div class="row-actions">
+          <button id="btn-card-dock" class="btn btn-primary hidden">开启吸附</button>
           <button id="btn-card-show" class="btn btn-primary">显示吸附窗口</button>
           <button id="btn-card-refresh" class="btn">刷新吸附</button>
-          <button id="btn-card-restore" class="btn">还原独立窗口</button>
+          <button id="btn-card-restore" class="btn">关闭吸附（独立窗口）</button>
           <button id="btn-card-force-close" class="btn btn-danger">彻底关闭窗口</button>
         </div>
       </section>
