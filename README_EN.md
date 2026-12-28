@@ -122,12 +122,28 @@ npm run build
 
 ---
 
-## Notes & Known Limitations
+## FAQ, Resource Overhead & Design Trade-offs
 
+### 1. Memory & CPU Overhead (Is running Antigravity + WPS too heavy?)
+- **The bridge layer itself is tiny (~50–80 MB RAM, ~0% idle CPU)**:
+  - The single-file Node MCP server (`dist/server.mjs`, zero runtime `node_modules`) uses ~`30–50 MB`.
+  - The pure-stdlib Python Win32 worker (`win_embed.py`, `ctypes` only) is **lazily spawned** — it uses **`0 MB` until you actually open a document**, and ~`15–25 MB` once active.
+  - Because docking uses native Win32 window positioning (`SetWindowPos` + `GWLP_HWNDPARENT`), there is **no screen-capture streaming, no pixel forwarding, and no duplicate JS document parsing inside Electron**.
+- **The real footprint comes from the two host apps, with virtually zero net increase**: Antigravity (Electron) and WPS each use a few hundred MB on their own, which is the exact same footprint as opening WPS in a separate window and `Alt+Tab`-ing back and forth.
+- **Who this is (and isn't) for**: If you are a pure-code user running ultra-lightweight editors like Zed or Neovim and rarely touch Word/Excel/PPT, you don't need this plugin. `wps-embed` is built specifically for **AI-assisted document workflows** where WPS/Office would be open anyway.
+
+### 2. Privacy, Safety & Crash Recovery
+- **100% Local & Offline**: Zero telemetry, zero outbound network requests, and zero cloud uploads. Your documents are opened directly by your local WPS/Office installation.
+- **No DLL Injection / No Global Keyboard Hooks**: Uses only standard user-mode Win32 window APIs (`SetWinEventHook`, `SetWindowPos`, `GWLP_HWNDPARENT`).
+- **No "Orphaned Frameless Windows"**: Original window styles and coordinates are saved before docking. If Antigravity closes or crashes, the watchdog automatically calls `restore` to put WPS/Office back on your desktop cleanly.
+- **Safe Detach Without Killing WPS**: Because modern WPS merges documents into one tabbed window, clicking **`✕`** only detaches/restores the window cleanly without force-killing WPS or risking unsaved desktop tabs. You can also click **Restore (`还原`)** anytime.
+
+### 3. Platform & Known Limitations
+- **Windows 10 / 11 Only**: Relies on Win32 Owner docking (`GWLP_HWNDPARENT`) and DWM APIs; macOS and Linux are not supported.
 - **Same Privilege Level (UAC / UIPI)**: Run Antigravity and WPS/Office at the same standard user privilege level (do not run WPS elevated as Administrator).
-- **WPS Multi-Tab Mode**: Modern WPS merges open documents into one tabbed window. Use the top-bar **Restore (`还原`)** button anytime to detach back to desktop; clicking **`✕`** detaches/restores safely without force-killing your other WPS tabs.
+- **Live Pixel Margin Fine-Tuning**: If DPI scaling or themes leave a few pixels of offset, use the top-bar **Tune (`微调`)** control; offsets persist automatically.
 - **Narrow Quarter-Screen Snap**: WPS enforces a minimum window width (~600–700px via `WM_GETMINMAXINFO`). In very narrow split panes, WPS may slightly exceed the pane width.
-- **Why Owner Docking Instead of `SetParent`?** See [docs/architecture.md](docs/architecture.md).
+- **Why Owner Docking Instead of `SetParent`?** Forcing `SetParent` across Electron and WPS/Office causes focus/IME breakage, flickering, and HiDPI glitches. See [docs/architecture.md](docs/architecture.md) for details.
 
 ---
 
