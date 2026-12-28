@@ -18,6 +18,18 @@
 
 ---
 
+## Live Demo
+
+<p align="center">
+  <img src="docs/demo.gif" alt="Antigravity WPS Embed Demo" width="100%" />
+</p>
+
+<p align="center">
+  <sub>Click <code>demo_report.docx</code> in chat → instant native WPS side-pane dock → live editing → smooth divider resizing → one-click "Restore" to desktop (<a href="docs/demo-preview.png">full-resolution screenshot</a>)</sub>
+</p>
+
+---
+
 ## Why `wps-embed`?
 
 Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side panes often struggle with slow initial parsing, broken math formulas/layouts, and read-only limitations.
