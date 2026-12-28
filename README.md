@@ -18,6 +18,18 @@
 
 ---
 
+## 效果演示
+
+<p align="center">
+  <img src="docs/demo.gif" alt="Antigravity WPS Embed Demo" width="100%" />
+</p>
+
+<p align="center">
+  <sub>对话内点击 <code>demo_report.docx</code> 直接吸附真实 WPS → 侧边栏直接编辑 → 拖动分栏实时跟手缩放 → 一键「还原」独立桌面窗口（<a href="docs/demo-preview.png">查看高清静图</a>）</sub>
+</p>
+
+---
+
 ## 为什么做这个插件？（对比传统前端文档预览）
 
 在 Antigravity 侧边栏里看 Word / Excel / PPT / PDF，传统的纯前端 JS 渲染插件（`docx-preview` / SheetJS / PDF.js）往往首次解析慢、复杂排版/公式/页眉页脚容易跑版，而且**只能看不能改**。
