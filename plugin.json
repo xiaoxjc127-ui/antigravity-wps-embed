@@ -1,0 +1,11 @@
+{
+  "name": "wps-embed",
+  "displayName": "WPS / Office 侧边栏嵌入",
+  "version": "1.5.0",
+  "description": "在 Windows 上将本机真实的 WPS Office（优先）或 Microsoft Office 窗口以无边框吸附方式嵌入 Antigravity App 右侧栏，支持 Word / Excel / PPT / PDF / OFD / CSV 全格式点击直开，保留 Markdown/代码/图片给 Antigravity 原生查看器。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "在右侧栏用 WPS 嵌入打开一份 Word、Excel 或 PPT 文档",
+    "检测本机 WPS / Office 安装与窗口吸附状态"
+  ]
+}

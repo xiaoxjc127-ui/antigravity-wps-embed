@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WPS 嵌入</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div id="root">
+    <!-- Top Control Bar (always visible above docked WPS/Office window) -->
+    <header id="topbar" class="topbar">
+      <div class="topbar-left">
+        <span id="suite-badge" class="badge badge-idle">WPS</span>
+        <span id="status-dot" class="dot dot-idle" title="未吸附"></span>
+        <span id="file-title" class="file-title" title="">未打开文档</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-picker" class="btn" title="打开或切换本地文档">文件</button>
+        <button id="btn-refresh" class="btn" title="重新校准贴合位置" disabled>刷新</button>
+        <button id="btn-toggle-vis" class="btn" title="临时隐藏/显示吸附窗口" disabled>隐藏</button>
+        <button id="btn-tune" class="btn" title="实时微调边缘贴合像素">微调</button>
+        <button id="btn-restore" class="btn btn-accent" title="恢复为桌面独立窗口" disabled>还原</button>
+        <button id="btn-close" class="btn btn-danger" title="解除吸附/关闭预览" disabled>✕</button>
+      </div>
+    </header>
+
+    <!-- Live Margin Fine-Tune Strip (shifts docked window down by 34px while open) -->
+    <div id="tune-bar" class="tune-bar hidden">
+      <div class="tune-group">
+        <span>右边距</span>
+        <button class="btn-mini" data-margin="right" data-delta="-2">-</button>
+        <span id="val-right" class="tune-val">2</span>
+        <button class="btn-mini" data-margin="right" data-delta="2">+</button>
+      </div>
+      <div class="tune-group">
+        <span>底边距</span>
+        <button class="btn-mini" data-margin="bottom" data-delta="-2">-</button>
+        <span id="val-bottom" class="tune-val">2</span>
+        <button class="btn-mini" data-margin="bottom" data-delta="2">+</button>
+      </div>
+      <div class="tune-group">
+        <span>顶留白</span>
+        <button class="btn-mini" data-margin="topExtra" data-delta="-2">-</button>
+        <span id="val-top" class="tune-val">0</span>
+        <button class="btn-mini" data-margin="topExtra" data-delta="2">+</button>
+      </div>
+      <button id="btn-tune-reset" class="btn-mini" title="恢复默认边距">重置</button>
+    </div>
+
+    <!-- Main Surface (visible when no file is docked, hidden, or browsing files) -->
+    <main id="stage" class="stage">
+      <div id="banner" class="banner hidden"></div>
+
+      <!-- Docked placeholder card (shown behind WPS or when user manually hides WPS) -->
+      <section id="docked-card" class="card docked-card hidden">
+        <div class="docked-status-row">
+          <strong id="docked-state-text">WPS 窗口已吸附在下方区域</strong>
+          <span id="docked-meta" class="muted"></span>
+        </div>
+        <p id="docked-hint" class="muted small">
+          如果 WPS 窗口未显示或位置略有偏差，可点击右上角「刷新」或「微调」实时校准；点击「还原」随时放回桌面独立窗口。
+        </p>
+        <div class="row-actions">
+          <button id="btn-card-show" class="btn btn-primary">显示吸附窗口</button>
+          <button id="btn-card-refresh" class="btn">刷新吸附</button>
+          <button id="btn-card-restore" class="btn">还原独立窗口</button>
+          <button id="btn-card-force-close" class="btn btn-danger">彻底关闭窗口</button>
+        </div>
+      </section>
+
+      <!-- File Picker & Environment Panel -->
+      <section id="browser-panel" class="panel">
+        <div class="env-bar">
+          <div class="env-info">
+            <span id="env-wps" class="pill">检测 WPS 中...</span>
+            <span id="env-office" class="pill">Office</span>
+            <span id="env-host" class="pill">Antigravity 窗口</span>
+          </div>
+          <div class="suite-switch" title="优先使用的软件">
+            <button id="pref-wps" class="seg active">WPS 优先</button>
+            <button id="pref-office" class="seg">Office 优先</button>
+          </div>
+        </div>
+
+        <div class="path-input-row">
+          <input id="path-input" class="input" type="text" placeholder="粘贴本地 Word / Excel / PPT / PDF / OFD / CSV 路径后回车..." />
+          <button id="btn-open-path" class="btn btn-primary">嵌入打开</button>
+        </div>
+
+        <!-- Priority 1: Current Conversation Docs -->
+        <div id="conv-section" class="section hidden">
+          <div class="section-head">
+            <span>当前对话中的文档（点击直开）</span>
+          </div>
+          <div id="conv-list" class="file-list"></div>
+        </div>
+
+        <!-- Priority 2: Recent Opened -->
+        <div id="recent-section" class="section hidden">
+          <div class="section-head">
+            <span>最近打开</span>
+            <button id="btn-clear-recent" class="link-btn">清空</button>
+          </div>
+          <div id="recent-list" class="file-list"></div>
+        </div>
+
+        <!-- Secondary (Collapsible): Local Folder Browser -->
+        <details id="dir-details" class="section dir-details">
+          <summary class="dir-summary">
+            <span>文件夹目录浏览（备选）</span>
+            <span id="dir-summary-hint" class="muted small">点击展开</span>
+          </summary>
+          <div class="dir-inner">
+            <div id="quick-dirs" class="quick-dirs"></div>
+            <div class="dir-bar">
+              <button id="btn-up-dir" class="btn-mini" title="上一级目录">↑ 上级</button>
+              <span id="cur-dir" class="cur-dir"></span>
+            </div>
+            <div id="dir-list" class="file-list"></div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
