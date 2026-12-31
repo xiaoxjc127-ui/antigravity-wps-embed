@@ -972,10 +972,11 @@ class DockController:
         self.pane_right_inset_px = None
         self.last_beacon_scan_ts = 0.0
 
-        # User-tunable fine margins (CSS px)
+        # User-tunable fine margins (CSS px) & lifecycle preferences
         self.margin_right_css = 2.0
         self.margin_bottom_css = 2.0
         self.margin_top_extra_css = 0.0
+        self.on_host_exit = "close"  # "close" (default: WM_CLOSE with Antigravity) or "restore" (detach to desktop)
         self._load_prefs()
 
         # Visibility & heartbeat state
@@ -1018,6 +1019,9 @@ class DockController:
             self.margin_right_css = float(data.get("marginRightCss", self.margin_right_css))
             self.margin_bottom_css = float(data.get("marginBottomCss", self.margin_bottom_css))
             self.margin_top_extra_css = float(data.get("marginTopExtraCss", self.margin_top_extra_css))
+            exit_mode = str(data.get("onHostExit", self.on_host_exit)).strip().lower()
+            if exit_mode in ("close", "restore"):
+                self.on_host_exit = exit_mode
         except Exception:
             pass
 
@@ -1031,6 +1035,7 @@ class DockController:
                     "marginRightCss": self.margin_right_css,
                     "marginBottomCss": self.margin_bottom_css,
                     "marginTopExtraCss": self.margin_top_extra_css,
+                    "onHostExit": self.on_host_exit,
                 }, f, indent=2)
         except Exception:
             pass
@@ -1075,6 +1080,7 @@ class DockController:
                     "bottom": self.margin_bottom_css,
                     "topExtra": self.margin_top_extra_css,
                 },
+                "onHostExit": self.on_host_exit,
                 "beaconDetected": self.beacon_detected,
                 "paneRightInsetPx": self.pane_right_inset_px,
                 "lastRect": self.last_synced_rect,
@@ -1118,9 +1124,9 @@ class DockController:
                 if event in (EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE) and id_object != OBJID_WINDOW:
                     return
                 if event == EVENT_OBJECT_DESTROY:
-                    # Antigravity main window closing -> immediately close & destroy docked WPS/Office window!
+                    # Antigravity main window closing -> apply configured onHostExit policy ("close" or "restore")
                     with self.lock:
-                        self._close_targets_on_host_exit_locked()
+                        self._handle_host_exit_locked()
                     return
                 if event == EVENT_OBJECT_NAMECHANGE:
                     # Antigravity window title changes immediately when switching conversations -> instant hide!
@@ -1288,6 +1294,23 @@ class DockController:
         self.currently_shown = False
         self.minimized_by_target = False
         self.maximized_by_target = True
+
+    def _handle_host_exit_locked(self):
+        """Apply user-configured policy when Antigravity exits: close via WM_CLOSE (default) or restore to desktop."""
+        if self.on_host_exit == "restore":
+            for hwnd in list(self.saved_states.keys()):
+                try:
+                    self._restore_hwnd_locked(hwnd)
+                except Exception:
+                    pass
+            self.target_hwnd = 0
+            self.target_suite = ""
+            self.desired_visible = False
+            self.currently_shown = False
+            self.minimized_by_target = False
+            self.maximized_by_target = False
+        else:
+            self._close_targets_on_host_exit_locked()
 
     def _close_targets_on_host_exit_locked(self):
         """Immediately close docked WPS/Office windows when Antigravity exits (no desktop flash)."""
@@ -1943,6 +1966,15 @@ class DockController:
                 self._sync_position_locked(show=True)
             return {"ok": True, "status": self.get_status()}
 
+    def set_prefs(self, on_host_exit=None):
+        with self.lock:
+            if on_host_exit is not None:
+                mode = str(on_host_exit).strip().lower()
+                if mode in ("close", "restore"):
+                    self.on_host_exit = mode
+            self._save_prefs()
+            return {"ok": True, "status": self.get_status()}
+
     def set_visibility(self, visible):
         with self.lock:
             self.desired_visible = bool(visible)
@@ -2085,7 +2117,7 @@ class DockController:
                         break
         if host_closing:
             with self.lock:
-                self._close_targets_on_host_exit_locked()
+                self._handle_host_exit_locked()
         else:
             self.restore_all()
         for tid in (self._hook_thread_id, self._target_hook_thread_id):
@@ -2108,9 +2140,9 @@ class DockController:
                     self.desired_visible = False
                     continue
 
-                # 2. Host Antigravity window vanished -> immediately close & destroy docked WPS/Office!
+                # 2. Host Antigravity window vanished -> apply configured onHostExit policy
                 if self.host_hwnd and not user32.IsWindow(self.host_hwnd):
-                    self._close_targets_on_host_exit_locked()
+                    self._handle_host_exit_locked()
                     continue
 
                 # 3. Host minimized or hidden -> hide docked window
@@ -2308,6 +2340,10 @@ def run_worker(prefs_path=None):
                     right=params.get("right"),
                     bottom=params.get("bottom"),
                     top_extra=params.get("topExtra"),
+                )
+            elif action == "prefs":
+                res = ctrl.set_prefs(
+                    on_host_exit=params.get("onHostExit"),
                 )
             elif action == "refresh":
                 res = ctrl.refresh_dock()

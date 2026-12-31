@@ -1,6 +1,6 @@
 {
   "name": "antigravity-wps-embed",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Embed real native WPS Office (priority) or Microsoft Office windows into the Antigravity App right side pane on Windows via borderless Win32 owner docking.",
   "type": "module",
   "license": "MIT",

@@ -64,7 +64,7 @@ async function run() {
   const toolList = tools.result?.tools || [];
   const names = toolList.map((t) => t.name);
   console.log('✓ tools/list:', names.join(', '));
-  for (const req of ['view_office_file', 'open_wps', 'probe_wps_embed', 'app_attach_file', 'app_ingest_blob', 'app_locate_file']) {
+  for (const req of ['view_office_file', 'open_wps', 'probe_wps_embed', 'app_attach_file', 'app_ingest_blob', 'app_locate_file', 'app_set_prefs']) {
     if (!names.includes(req)) throw new Error(`Missing tool: ${req}`);
   }
 
@@ -108,8 +108,20 @@ async function run() {
     arguments: { fileName: 'demo.pdf', base64: Buffer.from('%PDF-1.4\n').toString('base64') },
   });
   const ingestedPath = ingestRes.result?.structuredContent?.filePath;
-  if (!ingestedPath || !fs.existsSync(ingestedPath)) throw new Error('app_ingest_blob failed');
-  console.log('✓ app_ingest_blob:', ingestedPath);
+  if (!ingestedPath || !fs.existsSync(ingestedPath) || !ingestRes.result?.structuredContent?.isCachedCopy) {
+    throw new Error('app_ingest_blob failed or missing isCachedCopy flag');
+  }
+  console.log('✓ app_ingest_blob (isCachedCopy=true):', ingestedPath);
+
+  const prefsRes = await rpc('tools/call', { name: 'app_set_prefs', arguments: { onHostExit: 'restore' } });
+  if (prefsRes.result?.structuredContent?.status?.onHostExit !== 'restore') {
+    throw new Error('app_set_prefs failed to persist onHostExit=restore');
+  }
+  const prefsRes2 = await rpc('tools/call', { name: 'app_set_prefs', arguments: { onHostExit: 'close' } });
+  if (prefsRes2.result?.structuredContent?.status?.onHostExit !== 'close') {
+    throw new Error('app_set_prefs failed to restore onHostExit=close');
+  }
+  console.log('✓ app_set_prefs: onHostExit close <-> restore persisted');
 
   proc.stdin.end();
   await new Promise((r) => proc.once('exit', r));

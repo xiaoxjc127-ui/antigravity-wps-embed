@@ -97,6 +97,12 @@ html, body {
   border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.25));
 }
 
+.badge-cache {
+  background: rgba(245, 158, 11, 0.18);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
 .dot {
   width: 7px;
   height: 7px;
@@ -197,6 +203,58 @@ html, body {
   background: rgba(217, 45, 32, 0.2);
   border-color: rgba(217, 45, 32, 0.55);
   color: #ff7a70;
+}
+
+/* Notice strips (cache copy / duplicate filename) */
+.notice-bar {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.22));
+  user-select: none;
+}
+
+.notice-cache {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border-bottom-color: rgba(245, 158, 11, 0.32);
+}
+
+.notice-info {
+  background: rgba(59, 130, 246, 0.12);
+  color: #93c5fd;
+  border-bottom-color: rgba(59, 130, 246, 0.28);
+}
+
+.notice-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.btn-mini.active {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(59, 130, 246, 0.55);
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.tune-exit {
+  padding-left: 6px;
+  border-left: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.25));
 }
 
 /* Fine-tune strip (34px fixed when open) */

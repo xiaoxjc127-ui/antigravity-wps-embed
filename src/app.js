@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'WPS Embed', version: '1.5.4' }, {});
+const app = new App({ name: 'WPS Embed', version: '1.5.5' }, {});
 
 const state = {
   prefer: 'wps',
@@ -17,6 +17,9 @@ const state = {
   suite: '',
   filePath: '',
   fileName: '',
+  isCachedCopy: false,
+  ambiguousCandidates: [],
+  onHostExit: 'close',
   margins: { right: 2, bottom: 2, topExtra: 0 },
   probe: null,
   conversationDocs: [],
@@ -34,7 +37,16 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   topbar: $('topbar'),
+  cacheBadge: $('cache-badge'),
+  cacheBar: $('cache-bar'),
+  btnRevealCache: $('btn-reveal-cache'),
+  ambiguousBar: $('ambiguous-bar'),
+  ambiguousText: $('ambiguous-text'),
+  btnAmbiguousPick: $('btn-ambiguous-pick'),
+  btnAmbiguousDismiss: $('btn-ambiguous-dismiss'),
   tuneBar: $('tune-bar'),
+  btnExitClose: $('btn-exit-close'),
+  btnExitRestore: $('btn-exit-restore'),
   suiteBadge: $('suite-badge'),
   statusDot: $('status-dot'),
   fileTitle: $('file-title'),
@@ -80,8 +92,10 @@ const els = {
 
 function getTopBarCss() {
   const h1 = els.topbar ? els.topbar.offsetHeight || 40 : 40;
-  const h2 = state.tuneOpen && els.tuneBar ? els.tuneBar.offsetHeight || 34 : 0;
-  return h1 + h2;
+  const hCache = state.isCachedCopy && els.cacheBar ? els.cacheBar.offsetHeight || 30 : 0;
+  const hAmbig = state.ambiguousCandidates.length > 1 && els.ambiguousBar ? els.ambiguousBar.offsetHeight || 30 : 0;
+  const hTune = state.tuneOpen && els.tuneBar ? els.tuneBar.offsetHeight || 34 : 0;
+  return h1 + hCache + hAmbig + hTune;
 }
 
 let paneIntersecting = false;
@@ -156,6 +170,9 @@ function applyStatusFromServer(status) {
   if (status.margins) {
     state.margins = { ...state.margins, ...status.margins };
   }
+  if (status.onHostExit === 'close' || status.onHostExit === 'restore') {
+    state.onHostExit = status.onHostExit;
+  }
 }
 
 function renderFileList(container, items) {
@@ -209,6 +226,16 @@ function render() {
   els.fileTitle.textContent = state.fileName || '未打开文档';
   els.fileTitle.title = state.filePath || '';
 
+  // Cache-copy warning & duplicate-filename strip
+  els.cacheBadge.classList.toggle('hidden', !state.isCachedCopy);
+  els.cacheBar.classList.toggle('hidden', !state.isCachedCopy);
+  const showAmbig = state.ambiguousCandidates.length > 1;
+  els.ambiguousBar.classList.toggle('hidden', !showAmbig);
+  if (showAmbig) {
+    els.ambiguousText.textContent = `检测到 ${state.ambiguousCandidates.length} 个同名文件，当前打开：${state.filePath}`;
+    els.ambiguousText.title = state.ambiguousCandidates.join('\n');
+  }
+
   // Buttons
   const hasDoc = Boolean(state.filePath);
   els.btnPicker.classList.toggle('active', state.pickerOpen && (state.attached || hasDoc));
@@ -228,11 +255,13 @@ function render() {
     els.btnDockToggle.title = hasDoc ? '点击开启吸附（将当前文档重新吸回侧边栏）' : '请先打开一个文档';
   }
 
-  // Tune bar
+  // Tune bar & host-exit policy
   els.tuneBar.classList.toggle('hidden', !state.tuneOpen);
   els.valRight.textContent = String(state.margins.right ?? 2);
   els.valBottom.textContent = String(state.margins.bottom ?? 2);
   els.valTop.textContent = String(state.margins.topExtra ?? 0);
+  els.btnExitClose.classList.toggle('active', state.onHostExit !== 'restore');
+  els.btnExitRestore.classList.toggle('active', state.onHostExit === 'restore');
 
   // Panels: keep status card visible when attached OR detached with a remembered doc (unless user opened file picker)
   const showBrowser = state.pickerOpen && !state.busy;
@@ -364,11 +393,17 @@ async function callTool(name, args = {}) {
   return res?.structuredContent || {};
 }
 
-async function openAndAttach(filePath, { autoMount = false } = {}) {
+async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false, ambiguousCandidates = null } = {}) {
   if (!filePath || !filePath.trim()) return;
   const targetPath = filePath.trim();
   state.filePath = targetPath;
   state.fileName = targetPath.split(/[\\/]/).pop() || targetPath;
+  state.isCachedCopy = Boolean(isCachedCopy);
+  if (Array.isArray(ambiguousCandidates)) {
+    state.ambiguousCandidates = ambiguousCandidates;
+  } else if (!autoMount) {
+    state.ambiguousCandidates = [];
+  }
 
   // CRITICAL: If Antigravity re-mounted this iframe in an INACTIVE background side-pane tab
   // (e.g. when switching back to a conversation whose active tab is "+" New Tab),
@@ -424,6 +459,7 @@ async function openAndAttach(filePath, { autoMount = false } = {}) {
       return;
     }
     if (data.recent) state.recent = data.recent;
+    if (typeof data.isCachedCopy === 'boolean') state.isCachedCopy = data.isCachedCopy;
     if (data.status) applyStatusFromServer(data.status);
     if (data.ok) {
       showBanner('', 'info');
@@ -441,7 +477,7 @@ async function openAndAttach(filePath, { autoMount = false } = {}) {
   }
 }
 
-async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
+async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMeta = {}) {
   if (!fileEntry?.resourceUri && !verifiedLocalPath) {
     state.pickerOpen = true;
     render();
@@ -454,7 +490,7 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
 
   // Defer if mounted inside an inactive background side-pane tab
   if (!isPaneActuallyVisible()) {
-    state.pendingEntrypoint = { fileEntry, verifiedLocalPath };
+    state.pendingEntrypoint = { fileEntry, verifiedLocalPath, extraMeta };
     state.fileName = fileEntry?.name || verifiedLocalPath.split(/[\\/]/).pop() || state.fileName;
     state.busy = false;
     state.pickerOpen = false;
@@ -468,7 +504,11 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
   // Tier 1 & 2: Server already located the real local file on disk (best: edits save directly back!)
   if (verifiedLocalPath) {
     els.pathInput.value = verifiedLocalPath;
-    await openAndAttach(verifiedLocalPath, { autoMount: true });
+    await openAndAttach(verifiedLocalPath, {
+      autoMount: true,
+      isCachedCopy: Boolean(extraMeta?.isCachedCopy),
+      ambiguousCandidates: extraMeta?.ambiguousCandidates || [],
+    });
     return;
   }
 
@@ -484,7 +524,11 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
     const loc = await callTool('app_locate_file', { fileName });
     if (loc?.ok && loc.filePath) {
       els.pathInput.value = loc.filePath;
-      await openAndAttach(loc.filePath, { autoMount: true });
+      await openAndAttach(loc.filePath, {
+        autoMount: true,
+        isCachedCopy: false,
+        ambiguousCandidates: loc.ambiguousCandidates || [],
+      });
       return;
     }
 
@@ -505,7 +549,7 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '') {
       throw new Error(ingested?.error || '缓存文件失败');
     }
     els.pathInput.value = ingested.filePath;
-    await openAndAttach(ingested.filePath, { autoMount: true });
+    await openAndAttach(ingested.filePath, { autoMount: true, isCachedCopy: true, ambiguousCandidates: [] });
   } catch (err) {
     state.busy = false;
     state.pickerOpen = true;
@@ -666,6 +710,35 @@ els.btnTuneReset.addEventListener('click', async () => {
   render();
 });
 
+async function setHostExitPolicy(mode) {
+  const data = await callTool('app_set_prefs', { onHostExit: mode });
+  if (data.status) applyStatusFromServer(data.status);
+  render();
+}
+
+els.btnExitClose.addEventListener('click', () => setHostExitPolicy('close'));
+els.btnExitRestore.addEventListener('click', () => setHostExitPolicy('restore'));
+
+els.btnRevealCache.addEventListener('click', () => {
+  if (state.filePath) {
+    callTool('app_reveal_in_explorer', { filePath: state.filePath }).catch(() => {});
+  }
+});
+
+els.btnAmbiguousPick.addEventListener('click', async () => {
+  state.pickerOpen = true;
+  render();
+  if (state.attached) await setVisibility(false);
+});
+
+els.btnAmbiguousDismiss.addEventListener('click', async () => {
+  state.ambiguousCandidates = [];
+  render();
+  if (state.attached && !state.userHidden && !state.pickerOpen) {
+    await syncBounds(true);
+  }
+});
+
 async function toggleDock() {
   if (state.busy) return;
   if (state.attached) {
@@ -773,9 +846,9 @@ window.addEventListener('beforeunload', hideOnUnload);
 function flushDeferredAttachIfVisible() {
   if (!isPaneActuallyVisible() || state.busy) return;
   if (state.pendingEntrypoint) {
-    const { fileEntry, verifiedLocalPath } = state.pendingEntrypoint;
+    const { fileEntry, verifiedLocalPath, extraMeta } = state.pendingEntrypoint;
     state.pendingEntrypoint = null;
-    openFromFileEntrypoint(fileEntry, verifiedLocalPath);
+    openFromFileEntrypoint(fileEntry, verifiedLocalPath, extraMeta || {});
     return;
   }
   if (state.pendingAttachPath) {
@@ -889,7 +962,10 @@ app.ontoolresult = (result) => {
       clearTimeout(state.pendingEntrypointTimer);
       state.pendingEntrypointTimer = null;
     }
-    openFromFileEntrypoint(sc.fileEntry, sc.localPath || '');
+    openFromFileEntrypoint(sc.fileEntry, sc.localPath || '', {
+      isCachedCopy: Boolean(sc.isCachedCopy),
+      ambiguousCandidates: sc.ambiguousCandidates || [],
+    });
     return;
   }
 

@@ -14,6 +14,7 @@
       <div class="dock-beacon" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       <div class="topbar-left">
         <span id="suite-badge" class="badge badge-idle">WPS</span>
+        <span id="cache-badge" class="badge badge-cache hidden" title="当前为插件临时缓存副本，Ctrl+S 不会回写原文件">缓存副本</span>
         <span id="status-dot" class="dot dot-idle" title="未吸附"></span>
         <span id="file-title" class="file-title" title="">未打开文档</span>
       </div>
@@ -26,7 +27,22 @@
       </div>
     </header>
 
-    <!-- Live Margin Fine-Tune Strip (shifts docked window down by 34px while open) -->
+    <!-- Cache-Copy Warning Strip (always stays visible above docked WPS when viewing an ingested blob copy) -->
+    <div id="cache-bar" class="notice-bar notice-cache hidden">
+      <span class="notice-text">⚠ 当前打开的是对话临时缓存副本，<code>Ctrl+S</code> 仅保存到缓存目录、不会回写原文件</span>
+      <button id="btn-reveal-cache" class="btn-mini" title="在资源管理器中定位该缓存副本">打开缓存目录</button>
+    </div>
+
+    <!-- Ambiguous Duplicate-Filename Strip (shown when multiple files share the same name) -->
+    <div id="ambiguous-bar" class="notice-bar notice-info hidden">
+      <span id="ambiguous-text" class="notice-text">检测到多个同名文件，当前按最近对话/工作区优先打开</span>
+      <div class="notice-actions">
+        <button id="btn-ambiguous-pick" class="btn-mini">切换同名文件</button>
+        <button id="btn-ambiguous-dismiss" class="btn-mini" title="关闭提示">✕</button>
+      </div>
+    </div>
+
+    <!-- Live Margin Fine-Tune & Host-Exit Policy Strip (shifts docked window down while open) -->
     <div id="tune-bar" class="tune-bar hidden">
       <div class="tune-group">
         <span>右边距</span>
@@ -47,6 +63,11 @@
         <button class="btn-mini" data-margin="topExtra" data-delta="2">+</button>
       </div>
       <button id="btn-tune-reset" class="btn-mini" title="恢复默认边距">重置</button>
+      <div class="tune-group tune-exit" title="WPS 多标签合一模式下，「同步关闭」会向整个 WPS 窗口发送 WM_CLOSE（有未保存修改仍会弹出保存提示）；若桌面常开其他文档，建议改为「仅还原」">
+        <span>宿主退出</span>
+        <button id="btn-exit-close" class="btn-mini active">同步关闭</button>
+        <button id="btn-exit-restore" class="btn-mini">仅还原</button>
+      </div>
     </div>
 
     <!-- Main Surface (visible when no file is docked, hidden, or browsing files) -->

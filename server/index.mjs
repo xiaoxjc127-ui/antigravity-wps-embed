@@ -21,7 +21,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const PY_WORKER = path.join(PLUGIN_ROOT, 'server', 'win_embed.py');
 const APP_HTML_PATH = path.join(PLUGIN_ROOT, 'dist', 'app.html');
 const APP_URI = 'ui://wps-embed/app.html';
-const VERSION = '1.5.4';
+const VERSION = '1.5.5';
 
 // All formats WPS Office natively renders & edits cleanly.
 // Strictly excludes Antigravity-native formats (.md, .txt, .json, .yaml, code, images, etc.).
@@ -267,11 +267,19 @@ async function resolveConversationContext() {
   return { convs, workspaceDir, docs };
 }
 
-async function searchFileInDir(rootDir, targetLower, maxDepth = 3, maxVisited = 250) {
-  if (!rootDir || !fs.existsSync(rootDir)) return '';
+function isCachedIngestPath(p) {
+  if (!p || typeof p !== 'string') return false;
+  const norm = path.resolve(p).toLowerCase();
+  const root = path.resolve(INGEST_DIR).toLowerCase();
+  return norm === root || norm.startsWith(root + path.sep);
+}
+
+async function searchFilesInDir(rootDir, targetLower, maxDepth = 3, maxVisited = 250, maxHits = 5) {
+  if (!rootDir || !fs.existsSync(rootDir)) return [];
   let visited = 0;
+  const hits = [];
   const queue = [{ dir: rootDir, depth: 0 }];
-  while (queue.length > 0 && visited < maxVisited) {
+  while (queue.length > 0 && visited < maxVisited && hits.length < maxHits) {
     const { dir, depth } = queue.shift();
     visited++;
     let entries;
@@ -282,44 +290,67 @@ async function searchFileInDir(rootDir, targetLower, maxDepth = 3, maxVisited = 
     }
     for (const ent of entries) {
       if (ent.isFile() && ent.name.toLowerCase() === targetLower) {
-        return path.join(dir, ent.name);
+        hits.push(path.join(dir, ent.name));
+        if (hits.length >= maxHits) break;
       }
       if (ent.isDirectory() && depth < maxDepth && !ent.name.startsWith('.') && !SKIP_DIRS.has(ent.name)) {
         queue.push({ dir: path.join(dir, ent.name), depth: depth + 1 });
       }
     }
   }
-  return '';
+  return hits;
 }
 
-async function locateLocalFile(fileName, convCtx = null) {
-  if (!fileName) return '';
+async function locateLocalFileWithMeta(fileName, convCtx = null) {
+  if (!fileName) return { filePath: '', ambiguousCandidates: [] };
   const target = path.basename(fileName).toLowerCase();
+
+  const dedupe = (arr) => {
+    const seen = new Set();
+    const out = [];
+    for (const p of arr) {
+      if (!p || !fs.existsSync(p)) continue;
+      const norm = path.resolve(p);
+      const key = norm.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(norm);
+      }
+    }
+    return out;
+  };
 
   // 1. Check active conversation docs first (highest accuracy for clicked chat links!)
   const ctx = convCtx || await resolveConversationContext();
-  for (const d of ctx.docs || []) {
-    if (d.fileName.toLowerCase() === target && fs.existsSync(d.filePath)) {
-      return d.filePath;
-    }
+  const activeHits = dedupe(
+    (ctx.docs || []).filter((d) => d.fileName.toLowerCase() === target).map((d) => d.filePath)
+  );
+  if (activeHits.length > 0) {
+    return { filePath: activeHits[0], ambiguousCandidates: activeHits.length > 1 ? activeHits : [] };
   }
 
   // 2. Check other recent conversations' transcripts
+  const otherConvHits = [];
   for (const c of (ctx.convs || []).slice(1, 5)) {
     const cDocs = await extractDocsFromConversation(c.id);
     for (const d of cDocs) {
       if (d.fileName.toLowerCase() === target && fs.existsSync(d.filePath)) {
-        return d.filePath;
+        otherConvHits.push(d.filePath);
       }
     }
+  }
+  const uniqueOtherHits = dedupe(otherConvHits);
+  if (uniqueOtherHits.length > 0) {
+    return { filePath: uniqueOtherHits[0], ambiguousCandidates: uniqueOtherHits.length > 1 ? uniqueOtherHits : [] };
   }
 
   // 3. Check recent opened files
   const recent = await readRecent();
-  for (const r of recent) {
-    if (r.fileName.toLowerCase() === target && fs.existsSync(r.filePath)) {
-      return r.filePath;
-    }
+  const recentHits = dedupe(
+    recent.filter((r) => r.fileName.toLowerCase() === target).map((r) => r.filePath)
+  );
+  if (recentHits.length > 0) {
+    return { filePath: recentHits[0], ambiguousCandidates: recentHits.length > 1 ? recentHits : [] };
   }
 
   // 4. Direct check & shallow search in active workspace + common user folders
@@ -331,15 +362,26 @@ async function locateLocalFile(fileName, convCtx = null) {
     path.join(APP_DATA_DIR, 'scratch'),
   ].filter(Boolean);
 
+  const found = [];
   for (const d of searchRoots) {
     const direct = path.join(d, fileName);
-    if (fs.existsSync(direct)) return direct;
+    if (fs.existsSync(direct)) found.push(direct);
   }
   for (const d of searchRoots) {
-    const hit = await searchFileInDir(d, target, d === ctx.workspaceDir ? 4 : 2, 220);
-    if (hit) return hit;
+    const hits = await searchFilesInDir(d, target, d === ctx.workspaceDir ? 4 : 2, 220, 5);
+    found.push(...hits);
+    if (found.length >= 5) break;
   }
-  return '';
+  const uniqueFound = dedupe(found);
+  if (uniqueFound.length > 0) {
+    return { filePath: uniqueFound[0], ambiguousCandidates: uniqueFound.length > 1 ? uniqueFound : [] };
+  }
+  return { filePath: '', ambiguousCandidates: [] };
+}
+
+async function locateLocalFile(fileName, convCtx = null) {
+  const { filePath } = await locateLocalFileWithMeta(fileName, convCtx);
+  return filePath;
 }
 
 async function readRecent() {
@@ -606,8 +648,11 @@ registerAppTool(
 
     // 1. Direct file:// URI -> local path; 2. Else locate real path via active conversation/workspace
     let localPath = fileUriToLocalPath(resourceUri);
+    let ambiguousCandidates = [];
     if (!localPath || !fs.existsSync(localPath)) {
-      localPath = await locateLocalFile(name, convCtx);
+      const located = await locateLocalFileWithMeta(name, convCtx);
+      localPath = located.filePath;
+      ambiguousCandidates = located.ambiguousCandidates;
     }
 
     const probe = await worker.call('probe', {}, 8000);
@@ -630,6 +675,8 @@ registerAppTool(
         localPath: localPath && fs.existsSync(localPath) ? localPath : '',
         filePath: localPath && fs.existsSync(localPath) ? localPath : '',
         fileName: localPath ? path.basename(localPath) : name,
+        isCachedCopy: isCachedIngestPath(localPath),
+        ambiguousCandidates,
         prefer: 'wps',
         probe,
         conversationDocs: convCtx.docs,
@@ -753,10 +800,10 @@ registerAppTool(
     _meta: { ui: { visibility: ['app'] } },
   },
   async ({ fileName }) => {
-    const found = await locateLocalFile(fileName);
+    const { filePath, ambiguousCandidates } = await locateLocalFileWithMeta(fileName);
     return {
-      content: [{ type: 'text', text: found || 'not found' }],
-      structuredContent: { ok: Boolean(found), filePath: found },
+      content: [{ type: 'text', text: filePath || 'not found' }],
+      structuredContent: { ok: Boolean(filePath), filePath, ambiguousCandidates },
     };
   }
 );
@@ -782,7 +829,7 @@ registerAppTool(
       await fsp.writeFile(outPath, buf);
       return {
         content: [{ type: 'text', text: outPath }],
-        structuredContent: { ok: true, filePath: outPath },
+        structuredContent: { ok: true, filePath: outPath, isCachedCopy: true },
       };
     } catch (err) {
       return {
@@ -827,10 +874,11 @@ registerAppTool(
       prefer: params.prefer || 'wps',
       autoMount: Boolean(params.autoMount),
     }, 25000);
-    const recent = res.ok ? await recordRecent(norm) : await readRecent();
+    const isCachedCopy = isCachedIngestPath(norm);
+    const recent = res.ok && !isCachedCopy ? await recordRecent(norm) : await readRecent();
     return {
       content: [{ type: 'text', text: res.ok ? 'attached' : (res.error || 'failed') }],
-      structuredContent: { ...res, recent },
+      structuredContent: { ...res, isCachedCopy, recent },
     };
   }
 );
@@ -887,6 +935,23 @@ registerAppTool(
   },
   async (params) => {
     const res = await worker.call('margins', params, 5000);
+    return { content: [{ type: 'text', text: 'ok' }], structuredContent: res };
+  }
+);
+
+registerAppTool(
+  server,
+  'app_set_prefs',
+  {
+    title: 'Update Plugin Preferences',
+    description: 'Updates persistent lifecycle preferences such as host-exit behavior (close vs restore).',
+    inputSchema: z.object({
+      onHostExit: z.enum(['close', 'restore']).optional(),
+    }),
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (params) => {
+    const res = await worker.call('prefs', params, 5000);
     return { content: [{ type: 'text', text: 'ok' }], structuredContent: res };
   }
 );
