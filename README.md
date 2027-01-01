@@ -4,7 +4,7 @@
 
 # Antigravity WPS / Office Side-Pane Embed (`wps-embed`)
 
-**在 Windows 上将本机真实的 WPS Office（主测优先）或 Microsoft Office（实验性兜底）窗口，以 Win32 Owner 窗口吸附方式贴合进 Google Antigravity App 右侧栏。**
+**在 Windows 上将本机真实的 WPS Office 或 Microsoft Office（Word / Excel / PowerPoint）窗口，以 Win32 Owner 窗口吸附方式贴合进 Google Antigravity App 右侧栏。**
 
 [中文](README.md) · [English](README_EN.md) · [架构与实现细节](docs/architecture.md) · [下载绿色安装包](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest)
 
@@ -37,7 +37,7 @@
 
 在 Antigravity 侧边栏里看 Word / Excel / PPT / PDF，传统的纯前端 JS 渲染插件（`docx-preview` / SheetJS / PDF.js）往往首次解析慢、复杂排版/公式/页眉页脚易跑版，而且**只能看不能改**。
 
-`wps-embed` 直接借用你电脑里本机安装的 **真实 WPS Office（主测优先）或 Microsoft Office（实验性兜底）**，通过 Win32 Owner 窗口吸附贴合进 Antigravity 右侧栏：
+`wps-embed` 直接借用你电脑里本机安装的 **真实 WPS Office 或 Microsoft Office**（支持开局自选优先套件），通过 Win32 Owner 窗口吸附贴合进 Antigravity 右侧栏：
 
 | 对比维度 | 传统前端 JS 解析查看器 | **`wps-embed`（本机原生 WPS / Office 吸附）** |
 | :--- | :--- | :--- |
@@ -51,6 +51,10 @@
 
 ## 核心特性
 
+- **双套件开局自选 & 智能格式分流**：
+  - 首次打开且检测到本机同时安装 **WPS Office** 与 **Microsoft Office** 时，弹出极简开局卡片一键选择默认优先套件（持久化保存，随时可在「文件」面板切换）；
+  - 选择 **Microsoft Office 优先** 时，Word（`OpusApp`）、Excel（`XLMAIN`）、PowerPoint（`PPTFrameClass`）均以各自独立文档窗吸附并自动补偿 DWM 隐形边框，不牵连桌面其他文档；遇到 `.wps` / `.et` / `.dps` / `.ofd`（以及默认开启的「PDF 走 WPS」）时自动智能回退 WPS。
+- **自动跟随 Antigravity 系统语言（中 / 英双语 UI）**：读取宿主 `hostContext.locale`，中文环境显示简体中文，其他语言环境自动切换为英文界面，无需任何外部 i18n 库。
 - **对话点击直开 & 原文件防改错保护**：
   - 点击对话里的文档链接时，优先定位磁盘上的**真实原文件**（按 `file://` → 当前对话 → 最近对话/记录 → 工作区检索顺序；检出多个同名文件时顶栏主动提示切换）；
   - 仅当磁盘找不到原文件（如临时对话附件）时，才拉取并打开插件缓存副本，并在顶栏弹出醒目的 **`[缓存副本]`** 提示条与一键 **「打开缓存目录」** 按钮，明确告知 `Ctrl+S` 不会回写原文件。
@@ -84,8 +88,8 @@
 - **操作系统**：Windows 10 / Windows 11
 - **宿主**：Google Antigravity App（桌面版）
 - **办公软件**：
-  - **WPS Office**：主测推荐（覆盖上述全部 23 种格式）；
-  - **Microsoft Office**：当前处于**实验性兜底支持**（Word / Excel / PowerPoint 深度适配与开局套件自选计划于 `v1.6.0` 实测补齐）。
+  - **WPS Office**：完整支持上述全部 23 种格式（已真机实测 WPS 12.1）；
+  - **Microsoft Office**：完整支持 Word / Excel / PowerPoint 独立文档窗吸附（已真机实测 Office 16）；同时装有 WPS 时支持开局自选优先套件，并可开启“PDF 与 WPS 专属格式自动走 WPS”。
 - **本机运行时**：Node.js `>= 22` + Python `>= 3.9`（仅使用标准库，无需 `pip install`）
 
 ---
@@ -99,7 +103,7 @@
 | **操作系统** | Windows 11 (x64) | 已实测 |
 | **Antigravity App** | Desktop Electron 版（单屏 2560×1528，150% DPI） | 已实测 |
 | **WPS Office** | WPS Office 12.1（Word / Excel / PPT / PDF） | 主测通过 |
-| **Microsoft Office** | Office 16 (`WINWORD` / `EXCEL` / `POWERPNT`) | 实验性兜底（待 `v1.6.0` 全量实测） |
+| **Microsoft Office** | Office 16 (`WINWORD` / `EXCEL` / `POWERPNT`) | Word / Excel / PPT 三套件真机实测通过（DWM 边框补偿 + 干净销毁） |
 | **混合多屏 DPI / HDR / 夜间模式** | 尚未覆盖全组合真机回归 | 欢迎反馈 |
 
 ---
@@ -184,7 +188,7 @@ python server/win_embed.py --dock "C:\path\to\sample.docx" --seconds=15
 3. **Owner 浮层层级限制**：原生 WPS 窗口层级高于 Electron 网页 DOM；插件已针对顶栏原生 `⋮` 菜单做了自动避让，但 Antigravity 内部其他临时弹层（如右键菜单/弹窗）落在右侧栏区域时仍可能被 WPS 覆盖，可随时点「隐藏」或「吸附: 开」切回独立窗口。
 4. **极窄半屏 / 四分之一分屏下的宽度说明**：WPS 自身通过 `WM_GETMINMAXINFO` 限制了最小窗口宽度（约 600–700px）。在极窄分屏右侧栏或小屏笔记本下，WPS 可能宽于右侧栏并向右溢出少许；拉宽窗口或点击顶栏 **「吸附: 开」** 切为独立窗口即可。
 5. **边缘像素对齐微调**：不同显示器 DPI 或主题下若边缘略有几像素偏差，可点击顶栏 **「微调」** 实时增减右/底/顶边距，调整结果会自动持久化保存。
-6. **界面语言说明**：当前插件侧边栏 UI 文案暂为简体中文（仓库文档提供中英双语），计划在 `v1.6.0` 通过 Antigravity `hostContext.locale` 自动跟随系统语言切换中英文。
+6. **界面语言说明**：侧边栏 UI 已内置简体中文 / 英文双语字典，自动跟随 Antigravity 的系统语言（`hostContext.locale`）切换。
 7. **为什么不用 `SetParent` 真嵌入？**：Electron 单主窗口与 WPS/Office 强行 `SetParent` 极易导致焦点错乱、输入法失效、画面闪烁和 DPI 错位；改用 Owner 窗口（`GWLP_HWNDPARENT`）+ 事件驱动位置同步是 Windows 下更稳妥的工程取舍。详见 [docs/architecture.md](docs/architecture.md)。
 
 ---

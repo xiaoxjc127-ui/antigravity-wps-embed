@@ -4,10 +4,220 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'WPS Embed', version: '1.5.5' }, {});
+const app = new App({ name: 'WPS Embed', version: '1.6.0' }, {});
+
+// Lightweight built-in zh/en i18n dictionary synced with Antigravity hostContext.locale
+const I18N = {
+  zh: {
+    cacheBadge: '缓存副本',
+    cacheBadgeTitle: '当前为插件临时缓存副本，Ctrl+S 不会回写原文件',
+    btnFile: '文件',
+    btnBackDoc: '返回文档',
+    btnFileTitle: '打开或切换本地文档',
+    btnRefresh: '刷新',
+    btnRefreshTitle: '重新校准贴合位置',
+    btnHide: '隐藏',
+    btnShow: '显示',
+    btnHideTitle: '临时隐藏/显示吸附窗口',
+    btnTune: '微调',
+    btnTuneTitle: '实时微调边缘贴合像素与宿主退出策略',
+    dockOn: '吸附: 开',
+    dockOff: '吸附: 关',
+    dockOnTitle: '点击关闭吸附（恢复为桌面独立窗口）',
+    dockOffTitle: '点击开启吸附（将当前文档重新吸回侧边栏）',
+    dockOffEmptyTitle: '请先打开一个文档',
+    noDoc: '未打开文档',
+    cacheBarText: '⚠ 当前打开的是对话临时缓存副本，Ctrl+S 仅保存到缓存目录、不会回写原文件',
+    btnRevealCache: '打开缓存目录',
+    btnRevealCacheTitle: '在资源管理器中定位该缓存副本',
+    btnSwitchDup: '切换同名文件',
+    btnDismissTitle: '关闭提示',
+    dupNotice: '检测到 {count} 个同名文件，当前打开：{path}',
+    marginRight: '右边距',
+    marginBottom: '底边距',
+    marginTop: '顶留白',
+    btnReset: '重置',
+    btnResetTitle: '恢复默认边距',
+    hostExitLabel: '宿主退出',
+    hostExitClose: '同步关闭',
+    hostExitRestore: '仅还原',
+    hostExitTitle: 'WPS 多标签合一模式下，「同步关闭」会向整个 WPS 窗口发送 WM_CLOSE（有未保存修改仍会弹出保存提示）；若桌面常开其他文档，建议改为「仅还原」',
+    onboardTitle: '检测到本机同时安装了 WPS Office 与 Microsoft Office',
+    onboardDesc: '请选择默认优先使用的办公套件（随时可在「文件」面板中切换）：',
+    tagRecommended: '全格式推荐',
+    tagSdi: '独立文档窗',
+    onboardWpsDesc: '原生支持全部 23 种格式（Word / Excel / PPT / PDF / OFD / .wps/.et/.dps）',
+    onboardOfficeDesc: 'Word / Excel / PowerPoint 各自独立窗口，不牵连桌面其他标签页',
+    onboardPdfOpt: '选择 Office 优先时，.pdf 与 WPS 专属格式（.wps/.et/.dps/.ofd）仍自动交给 WPS 打开',
+    btnEnableDock: '开启吸附',
+    btnShowDocked: '显示吸附窗口',
+    btnRefreshDock: '刷新吸附',
+    btnDetachDesktop: '关闭吸附（独立窗口）',
+    btnForceClose: '彻底关闭窗口',
+    suiteSwitchTitle: '优先使用的办公软件',
+    prefWps: 'WPS 优先',
+    prefOffice: 'Office 优先',
+    pdfWpsLabel: 'PDF 走 WPS',
+    pdfWpsTitle: 'Office 优先模式下，打开 .pdf 时仍自动使用本机 WPS（更快且不转格式）',
+    pathPlaceholder: '粘贴本地 Word / Excel / PPT / PDF / OFD / CSV 路径后回车...',
+    btnEmbedOpen: '嵌入打开',
+    secConvDocs: '当前对话中的文档（点击直开）',
+    secRecent: '最近打开',
+    btnClear: '清空',
+    secFolderBrowser: '文件夹目录浏览（备选）',
+    clickExpand: '点击展开',
+    clickCollapse: '点击收起',
+    btnUpDir: '↑ 上级',
+    btnUpDirTitle: '上一级目录',
+    emptyDir: '该目录下没有支持的文档（Word / Excel / PPT / PDF / OFD / CSV）',
+    dotBusy: '正在唤起并吸附窗口...',
+    dotOk: '已吸附显示',
+    dotHidden: '已吸附（当前临时隐藏）',
+    dotIdle: '未吸附',
+    cardHiddenTitle: '吸附窗口已临时隐藏',
+    cardDockedTitle: '{suite} 窗口已吸附在下方区域',
+    cardDockedHint: '如果窗口未显示或边缘略有偏差，可点击右上角「刷新」或「微调」；点击「吸附: 开」随时放回桌面独立窗口。',
+    cardDetachedTitle: '当前已关闭吸附（独立窗口模式）',
+    cardDetachedHint: '文档当前以独立桌面窗口运行（可自由最大化/最小化）；随时点击「开启吸附」或右上角「吸附: 关」即可一键吸回侧边栏。',
+    envWpsOk: '✓ WPS 已就绪',
+    envWpsNo: '✕ 未检测到 WPS',
+    envOfficeOk: '✓ Office 已就绪',
+    envOfficeNo: '未检测到 Office',
+    envHostOk: '✓ 已识别主窗口',
+    envHostWarn: '⚠ 待识别主窗口',
+    openingWith: '正在用 {suite} 直接打开并吸附 {name}...',
+    openingChat: '正在读取对话中的 {name} 并打开...',
+    preparingOpen: '正在准备打开 {name}...',
+    directOpen: '正在直接打开 {name}...',
+    attachFailed: '吸附失败，请检查 WPS / Office 是否正常启动。',
+    callFailed: '调用失败: {err}',
+    hostNoContent: '宿主未返回文件内容',
+    cacheFailed: '缓存文件失败',
+    directOpenFailed: '直接打开 {name} 失败: {err}（可在下方手动选择）',
+    browseFailed: '浏览目录失败: {err}',
+    windowClosedBanner: '吸附的 WPS / Office 窗口已被关闭。',
+    maximizedBanner: '已顺势将窗口弹出最大化为独立桌面窗口，随时点击右上角「吸附: 关」或下方「开启吸附」一键吸回。',
+    detachedBanner: '已关闭吸附并还原为桌面独立窗口，随时可点「吸附: 关」重新吸回侧边栏。',
+    closedBanner: '已发送关闭指令并退出文档窗口。',
+    initFailed: '初始化失败: {err}',
+    quickWorkspace: '工作区',
+    quickCurDir: '当前目录',
+    quickDesktop: '桌面',
+    quickDocs: '文档',
+    quickDownloads: '下载',
+  },
+  en: {
+    cacheBadge: 'Cached Copy',
+    cacheBadgeTitle: 'Temporary plugin cache copy — Ctrl+S does NOT overwrite the original file',
+    btnFile: 'Files',
+    btnBackDoc: 'Back to Doc',
+    btnFileTitle: 'Open or switch local document',
+    btnRefresh: 'Refresh',
+    btnRefreshTitle: 'Recalibrate dock alignment',
+    btnHide: 'Hide',
+    btnShow: 'Show',
+    btnHideTitle: 'Temporarily hide or show the docked window',
+    btnTune: 'Tune',
+    btnTuneTitle: 'Fine-tune edge margins and host-exit behavior',
+    dockOn: 'Dock: ON',
+    dockOff: 'Dock: OFF',
+    dockOnTitle: 'Turn dock OFF (detach to independent desktop window)',
+    dockOffTitle: 'Turn dock ON (re-dock this document into the side pane)',
+    dockOffEmptyTitle: 'Open a document first',
+    noDoc: 'No document open',
+    cacheBarText: '⚠ Viewing a temporary cached copy — Ctrl+S saves to the cache folder, not the original file',
+    btnRevealCache: 'Reveal Folder',
+    btnRevealCacheTitle: 'Locate this cached copy in File Explorer',
+    btnSwitchDup: 'Switch File',
+    btnDismissTitle: 'Dismiss',
+    dupNotice: '{count} files share this name — opened: {path}',
+    marginRight: 'Right',
+    marginBottom: 'Bottom',
+    marginTop: 'Top',
+    btnReset: 'Reset',
+    btnResetTitle: 'Reset margins to default',
+    hostExitLabel: 'On Exit',
+    hostExitClose: 'Close Window',
+    hostExitRestore: 'Restore Only',
+    hostExitTitle: 'In multi-tab WPS, Close Window sends WM_CLOSE to the whole WPS window (still prompting if unsaved). Choose Restore Only to keep other desktop tabs untouched.',
+    onboardTitle: 'Both WPS Office and Microsoft Office Detected',
+    onboardDesc: 'Choose your preferred default suite (switchable anytime in Files):',
+    tagRecommended: 'All 23 Formats',
+    tagSdi: 'Per-Doc Window',
+    onboardWpsDesc: 'Native support for all 23 formats (Word, Excel, PPT, PDF, OFD, .wps/.et/.dps)',
+    onboardOfficeDesc: 'Independent windows for Word, Excel, and PowerPoint without sharing tabs',
+    onboardPdfOpt: 'When Office is preferred, still route .pdf and WPS-only formats (.wps/.et/.dps/.ofd) to WPS',
+    btnEnableDock: 'Enable Dock',
+    btnShowDocked: 'Show Docked Window',
+    btnRefreshDock: 'Refresh Dock',
+    btnDetachDesktop: 'Detach to Desktop',
+    btnForceClose: 'Close Window',
+    suiteSwitchTitle: 'Preferred office suite',
+    prefWps: 'WPS First',
+    prefOffice: 'Office First',
+    pdfWpsLabel: 'PDF via WPS',
+    pdfWpsTitle: 'Keep opening .pdf in WPS even when Microsoft Office is preferred',
+    pathPlaceholder: 'Paste local Word / Excel / PPT / PDF / OFD / CSV path and press Enter...',
+    btnEmbedOpen: 'Embed',
+    secConvDocs: 'Documents in This Conversation',
+    secRecent: 'Recent Files',
+    btnClear: 'Clear',
+    secFolderBrowser: 'Local Folder Browser',
+    clickExpand: 'Expand',
+    clickCollapse: 'Collapse',
+    btnUpDir: '↑ Up',
+    btnUpDirTitle: 'Parent directory',
+    emptyDir: 'No supported documents in this folder (Word / Excel / PPT / PDF / OFD / CSV)',
+    dotBusy: 'Launching and docking window...',
+    dotOk: 'Docked and visible',
+    dotHidden: 'Docked (temporarily hidden)',
+    dotIdle: 'Not docked',
+    cardHiddenTitle: 'Docked window is temporarily hidden',
+    cardDockedTitle: '{suite} window is docked below',
+    cardDockedHint: 'Use Refresh or Tune in the top bar to adjust alignment, or click Dock: ON anytime to detach to desktop.',
+    cardDetachedTitle: 'Docking is OFF (independent desktop window)',
+    cardDetachedHint: 'Your document is running in a normal desktop window. Click Enable Dock or Dock: OFF in the top bar to re-dock.',
+    envWpsOk: '✓ WPS Ready',
+    envWpsNo: '✕ WPS Not Found',
+    envOfficeOk: '✓ Office Ready',
+    envOfficeNo: 'Office Not Found',
+    envHostOk: '✓ Host Window Ready',
+    envHostWarn: '⚠ Host Window Pending',
+    openingWith: 'Opening and docking {name} with {suite}...',
+    openingChat: 'Loading {name} from conversation...',
+    preparingOpen: 'Preparing to open {name}...',
+    directOpen: 'Opening {name}...',
+    attachFailed: 'Failed to dock window. Check that WPS / Office launched cleanly.',
+    callFailed: 'Call failed: {err}',
+    hostNoContent: 'Host returned no file contents',
+    cacheFailed: 'Failed to cache file',
+    directOpenFailed: 'Failed to open {name}: {err} (you can pick manually below)',
+    browseFailed: 'Failed to browse folder: {err}',
+    windowClosedBanner: 'The docked WPS / Office window was closed.',
+    maximizedBanner: 'Detached into a maximized desktop window. Click Dock: OFF or Enable Dock anytime to re-dock.',
+    detachedBanner: 'Detached to an independent desktop window. Click Dock: OFF anytime to re-dock.',
+    closedBanner: 'Sent close command to the document window.',
+    initFailed: 'Initialization failed: {err}',
+    quickWorkspace: 'Workspace',
+    quickCurDir: 'Current',
+    quickDesktop: 'Desktop',
+    quickDocs: 'Documents',
+    quickDownloads: 'Downloads',
+  },
+};
+
+function detectLang(locale) {
+  const s = String(locale || navigator.language || 'zh-CN').toLowerCase();
+  return s.startsWith('zh') ? 'zh' : 'en';
+}
 
 const state = {
+  lang: detectLang(''),
   prefer: 'wps',
+  pdfPreferWps: true,
+  onboardingDone: true,
+  needsOnboarding: false,
+  onboardingPendingOpen: null,
   attached: false,
   visible: false,
   userHidden: false,
@@ -32,6 +242,44 @@ const state = {
   pendingAutoMount: false,
   pendingEntrypoint: null,
 };
+
+function t(key, vars = null) {
+  const dict = I18N[state.lang] || I18N.zh;
+  let str = dict[key] ?? I18N.zh[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v ?? ''));
+    }
+  }
+  return str;
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.getAttribute('data-i18n');
+    if (key) el.textContent = t(key);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    const key = el.getAttribute('data-i18n-title');
+    if (key) el.title = t(key);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    const key = el.getAttribute('data-i18n-placeholder');
+    if (key) el.placeholder = t(key);
+  });
+}
+
+function localizeQuickLabel(label) {
+  const map = {
+    '工作区': 'quickWorkspace',
+    '当前目录': 'quickCurDir',
+    '桌面': 'quickDesktop',
+    '文档': 'quickDocs',
+    '下载': 'quickDownloads',
+  };
+  return map[label] ? t(map[label]) : label;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -60,6 +308,10 @@ const els = {
   valTop: $('val-top'),
   btnTuneReset: $('btn-tune-reset'),
   banner: $('banner'),
+  onboardingCard: $('onboarding-card'),
+  btnOnboardWps: $('btn-onboard-wps'),
+  btnOnboardOffice: $('btn-onboard-office'),
+  chkOnboardPdfWps: $('chk-onboard-pdf-wps'),
   dockedCard: $('docked-card'),
   dockedStateText: $('docked-state-text'),
   dockedMeta: $('docked-meta'),
@@ -75,6 +327,8 @@ const els = {
   envHost: $('env-host'),
   prefWps: $('pref-wps'),
   prefOffice: $('pref-office'),
+  pdfWpsWrap: $('pdf-wps-wrap'),
+  chkPdfWps: $('chk-pdf-wps'),
   pathInput: $('path-input'),
   btnOpenPath: $('btn-open-path'),
   convSection: $('conv-section'),
@@ -114,7 +368,7 @@ function getBoundsPayload(visibleOverride) {
   const shouldShow =
     typeof visibleOverride === 'boolean'
       ? visibleOverride && actuallyVisible
-      : state.attached && !state.userHidden && !state.pickerOpen && actuallyVisible;
+      : state.attached && !state.userHidden && !state.pickerOpen && !state.needsOnboarding && actuallyVisible;
   return {
     paneWidthCss: Math.round(window.innerWidth || document.documentElement.clientWidth || 0),
     paneHeightCss: Math.round(window.innerHeight || document.documentElement.clientHeight || 0),
@@ -173,6 +427,41 @@ function applyStatusFromServer(status) {
   if (status.onHostExit === 'close' || status.onHostExit === 'restore') {
     state.onHostExit = status.onHostExit;
   }
+  if (status.preferredSuite === 'wps' || status.preferredSuite === 'office') {
+    state.prefer = status.preferredSuite;
+  }
+  if (typeof status.onboardingDone === 'boolean') {
+    state.onboardingDone = status.onboardingDone;
+    if (status.onboardingDone) state.needsOnboarding = false;
+  }
+  if (typeof status.pdfPreferWps === 'boolean') {
+    state.pdfPreferWps = status.pdfPreferWps;
+  }
+}
+
+function applyProbeFromServer(probe) {
+  if (!probe) return;
+  state.probe = probe;
+  if (probe.prefs) {
+    if (probe.prefs.preferredSuite === 'wps' || probe.prefs.preferredSuite === 'office') {
+      state.prefer = probe.prefs.preferredSuite;
+    }
+    if (typeof probe.prefs.onboardingDone === 'boolean') {
+      state.onboardingDone = probe.prefs.onboardingDone;
+    }
+    if (typeof probe.prefs.pdfPreferWps === 'boolean') {
+      state.pdfPreferWps = probe.prefs.pdfPreferWps;
+    }
+    if (probe.prefs.onHostExit === 'close' || probe.prefs.onHostExit === 'restore') {
+      state.onHostExit = probe.prefs.onHostExit;
+    }
+  } else if (probe.preferredSuite === 'wps' || probe.preferredSuite === 'office') {
+    state.prefer = probe.preferredSuite;
+  }
+  if (typeof probe.needsOnboarding === 'boolean') {
+    state.needsOnboarding = probe.needsOnboarding && !state.onboardingDone;
+  }
+  if (probe.docked) applyStatusFromServer(probe.docked);
 }
 
 function renderFileList(container, items) {
@@ -211,19 +500,19 @@ function render() {
   // Dot
   if (state.busy) {
     els.statusDot.className = 'dot dot-busy';
-    els.statusDot.title = '正在唤起并吸附窗口...';
+    els.statusDot.title = t('dotBusy');
   } else if (state.attached && state.visible) {
     els.statusDot.className = 'dot dot-ok';
-    els.statusDot.title = '已吸附显示';
+    els.statusDot.title = t('dotOk');
   } else if (state.attached) {
     els.statusDot.className = 'dot dot-hidden';
-    els.statusDot.title = '已吸附（当前临时隐藏）';
+    els.statusDot.title = t('dotHidden');
   } else {
     els.statusDot.className = 'dot dot-idle';
-    els.statusDot.title = '未吸附';
+    els.statusDot.title = t('dotIdle');
   }
 
-  els.fileTitle.textContent = state.fileName || '未打开文档';
+  els.fileTitle.textContent = state.fileName || t('noDoc');
   els.fileTitle.title = state.filePath || '';
 
   // Cache-copy warning & duplicate-filename strip
@@ -232,27 +521,30 @@ function render() {
   const showAmbig = state.ambiguousCandidates.length > 1;
   els.ambiguousBar.classList.toggle('hidden', !showAmbig);
   if (showAmbig) {
-    els.ambiguousText.textContent = `检测到 ${state.ambiguousCandidates.length} 个同名文件，当前打开：${state.filePath}`;
+    els.ambiguousText.textContent = t('dupNotice', {
+      count: state.ambiguousCandidates.length,
+      path: state.filePath,
+    });
     els.ambiguousText.title = state.ambiguousCandidates.join('\n');
   }
 
   // Buttons
   const hasDoc = Boolean(state.filePath);
   els.btnPicker.classList.toggle('active', state.pickerOpen && (state.attached || hasDoc));
-  els.btnPicker.textContent = (state.attached || hasDoc) && state.pickerOpen ? '返回文档' : '文件';
+  els.btnPicker.textContent = (state.attached || hasDoc) && state.pickerOpen ? t('btnBackDoc') : t('btnFile');
   els.btnRefresh.disabled = !state.attached || state.busy;
   els.btnToggleVis.disabled = !state.attached || state.busy;
-  els.btnToggleVis.textContent = state.userHidden ? '显示' : '隐藏';
+  els.btnToggleVis.textContent = state.userHidden ? t('btnShow') : t('btnHide');
   els.btnTune.classList.toggle('active', state.tuneOpen);
-  els.btnDockToggle.disabled = (!state.attached && !hasDoc) || state.busy;
+  els.btnDockToggle.disabled = (!state.attached && !hasDoc) || state.busy || state.needsOnboarding;
   if (state.attached) {
-    els.btnDockToggle.textContent = '吸附: 开';
+    els.btnDockToggle.textContent = t('dockOn');
     els.btnDockToggle.className = 'btn btn-dock-on';
-    els.btnDockToggle.title = '点击关闭吸附（恢复为桌面独立窗口）';
+    els.btnDockToggle.title = t('dockOnTitle');
   } else {
-    els.btnDockToggle.textContent = '吸附: 关';
+    els.btnDockToggle.textContent = t('dockOff');
     els.btnDockToggle.className = 'btn btn-dock-off';
-    els.btnDockToggle.title = hasDoc ? '点击开启吸附（将当前文档重新吸回侧边栏）' : '请先打开一个文档';
+    els.btnDockToggle.title = hasDoc ? t('dockOffTitle') : t('dockOffEmptyTitle');
   }
 
   // Tune bar & host-exit policy
@@ -263,26 +555,32 @@ function render() {
   els.btnExitClose.classList.toggle('active', state.onHostExit !== 'restore');
   els.btnExitRestore.classList.toggle('active', state.onHostExit === 'restore');
 
-  // Panels: keep status card visible when attached OR detached with a remembered doc (unless user opened file picker)
-  const showBrowser = state.pickerOpen && !state.busy;
-  const showCard = (state.attached || hasDoc) && !showBrowser;
+  // Panels: onboarding takes priority once when both WPS and Office are installed
+  const showOnboarding = state.needsOnboarding && !state.attached;
+  const showBrowser = !showOnboarding && state.pickerOpen && !state.busy;
+  const showCard = !showOnboarding && (state.attached || hasDoc) && !showBrowser;
+  els.onboardingCard.classList.toggle('hidden', !showOnboarding);
   els.dockedCard.classList.toggle('hidden', !showCard);
   els.browserPanel.classList.toggle('hidden', !showBrowser);
 
+  if (showOnboarding) {
+    els.chkOnboardPdfWps.checked = Boolean(state.pdfPreferWps);
+  }
+
   if (state.attached) {
     els.dockedStateText.textContent = state.userHidden
-      ? '吸附窗口已临时隐藏'
-      : `${state.suite === 'office' ? 'Microsoft Office' : 'WPS Office'} 窗口已吸附在下方区域`;
+      ? t('cardHiddenTitle')
+      : t('cardDockedTitle', { suite: state.suite === 'office' ? 'Microsoft Office' : 'WPS Office' });
     els.dockedMeta.textContent = state.fileName;
-    els.dockedHint.textContent = '如果窗口未显示或边缘略有偏差，可点击右上角「刷新」或「微调」；点击「吸附: 开」随时放回桌面独立窗口。';
+    els.dockedHint.textContent = t('cardDockedHint');
     els.btnCardDock.classList.add('hidden');
     els.btnCardShow.classList.toggle('hidden', !state.userHidden);
     els.btnCardRefresh.classList.remove('hidden');
     els.btnCardRestore.classList.remove('hidden');
   } else if (hasDoc) {
-    els.dockedStateText.textContent = '当前已关闭吸附（独立窗口模式）';
+    els.dockedStateText.textContent = t('cardDetachedTitle');
     els.dockedMeta.textContent = state.fileName;
-    els.dockedHint.textContent = '文档当前以独立桌面窗口运行（可自由最大化/最小化）；随时点击「开启吸附」或右上角「吸附: 关」即可一键吸回侧边栏。';
+    els.dockedHint.textContent = t('cardDetachedHint');
     els.btnCardDock.classList.remove('hidden');
     els.btnCardShow.classList.add('hidden');
     els.btnCardRefresh.classList.add('hidden');
@@ -292,16 +590,19 @@ function render() {
   // Env pills
   const p = state.probe;
   if (p) {
-    els.envWps.textContent = p.wps ? '✓ WPS 已就绪' : '✕ 未检测到 WPS';
+    els.envWps.textContent = p.wps ? t('envWpsOk') : t('envWpsNo');
     els.envWps.className = `pill ${p.wps ? 'pill-ok' : 'pill-warn'}`;
-    els.envOffice.textContent = p.office ? '✓ Office 备选就绪' : '未检测到 Office';
+    els.envOffice.textContent = p.office ? t('envOfficeOk') : t('envOfficeNo');
     els.envOffice.className = `pill ${p.office ? 'pill-ok' : ''}`;
-    els.envHost.textContent = p.hostWindow ? '✓ 已识别主窗口' : '⚠ 待识别主窗口';
+    els.envHost.textContent = p.hostWindow ? t('envHostOk') : t('envHostWarn');
     els.envHost.className = `pill ${p.hostWindow ? 'pill-ok' : 'pill-warn'}`;
   }
 
   els.prefWps.classList.toggle('active', state.prefer === 'wps');
   els.prefOffice.classList.toggle('active', state.prefer === 'office');
+  const showPdfWpsOpt = state.prefer === 'office' && Boolean(state.probe?.wps);
+  els.pdfWpsWrap.classList.toggle('hidden', !showPdfWpsOpt);
+  els.chkPdfWps.checked = Boolean(state.pdfPreferWps);
 
   // Conversation docs (Priority 1)
   if (state.conversationDocs && state.conversationDocs.length > 0) {
@@ -324,14 +625,14 @@ function render() {
   if (!hasQuickItems && !els.dirDetails.dataset.userToggled) {
     els.dirDetails.open = true;
   }
-  els.dirSummaryHint.textContent = els.dirDetails.open ? '点击收起' : '点击展开';
+  els.dirSummaryHint.textContent = els.dirDetails.open ? t('clickCollapse') : t('clickExpand');
 
   // Quick dirs
   els.quickDirs.innerHTML = '';
   for (const qd of state.quickDirs || []) {
     const b = document.createElement('button');
     b.className = 'btn-mini';
-    b.textContent = qd.label;
+    b.textContent = localizeQuickLabel(qd.label);
     b.title = qd.path;
     b.addEventListener('click', () => browseDir(qd.path));
     els.quickDirs.appendChild(b);
@@ -372,7 +673,7 @@ function render() {
     }
 
     if ((state.listing.folders?.length || 0) === 0 && (state.listing.files?.length || 0) === 0) {
-      els.dirList.innerHTML = '<div class="empty-hint">该目录下没有 WPS 支持的文档（Word / Excel / PPT / PDF / OFD / CSV）</div>';
+      els.dirList.innerHTML = `<div class="empty-hint">${escapeHtml(t('emptyDir'))}</div>`;
     }
   }
 }
@@ -405,9 +706,21 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
     state.ambiguousCandidates = [];
   }
 
-  // CRITICAL: If Antigravity re-mounted this iframe in an INACTIVE background side-pane tab
-  // (e.g. when switching back to a conversation whose active tab is "+" New Tab),
-  // defer docking until the user actually switches to this tab!
+  // If first-run onboarding is pending (both WPS & Office detected), let user pick suite first
+  if (state.needsOnboarding && !state.attached) {
+    state.onboardingPendingOpen = {
+      type: 'file',
+      filePath: targetPath,
+      autoMount,
+      isCachedCopy: state.isCachedCopy,
+      ambiguousCandidates: state.ambiguousCandidates,
+    };
+    state.busy = false;
+    render();
+    return;
+  }
+
+  // Defer if mounted inside an inactive background side-pane tab
   if (!isPaneActuallyVisible()) {
     state.pendingAttachPath = targetPath;
     state.pendingAutoMount = autoMount;
@@ -423,7 +736,7 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
   state.userHidden = false;
   state.pickerOpen = false;
   if (!autoMount) {
-    showBanner(`正在用 ${state.prefer === 'office' ? 'Office' : 'WPS'} 直接打开并吸附 ${state.fileName}...`, 'info');
+    showBanner(t('openingWith', { suite: state.prefer === 'office' ? 'Office' : 'WPS', name: state.fileName }), 'info');
   }
   render();
 
@@ -449,7 +762,6 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       return;
     }
     if (data.detachedByUser) {
-      // User had previously detached this document (Dock: OFF or Maximized); respect it with ZERO flash!
       state.attached = false;
       state.visible = false;
       state.userHidden = false;
@@ -466,11 +778,11 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       state.pickerOpen = false;
     } else {
       state.pickerOpen = true;
-      showBanner(data.error || '吸附失败，请检查 WPS 是否正常启动。', 'error');
+      showBanner(data.error || t('attachFailed'), 'error');
     }
   } catch (err) {
     state.pickerOpen = true;
-    showBanner(`调用失败: ${err?.message || err}`, 'error');
+    showBanner(t('callFailed', { err: err?.message || err }), 'error');
   } finally {
     state.busy = false;
     render();
@@ -488,7 +800,16 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
     return;
   }
 
-  // Defer if mounted inside an inactive background side-pane tab
+  // First-run onboarding: ask suite choice before launching on the very first open
+  if (state.needsOnboarding && !state.attached) {
+    state.onboardingPendingOpen = { type: 'entrypoint', fileEntry, verifiedLocalPath, extraMeta };
+    state.fileName = fileEntry?.name || verifiedLocalPath.split(/[\\/]/).pop() || state.fileName;
+    state.busy = false;
+    showBanner('', 'info');
+    render();
+    return;
+  }
+
   if (!isPaneActuallyVisible()) {
     state.pendingEntrypoint = { fileEntry, verifiedLocalPath, extraMeta };
     state.fileName = fileEntry?.name || verifiedLocalPath.split(/[\\/]/).pop() || state.fileName;
@@ -501,7 +822,6 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
   state.pendingEntrypoint = null;
   state.lastEntrypointUri = uri;
 
-  // Tier 1 & 2: Server already located the real local file on disk (best: edits save directly back!)
   if (verifiedLocalPath) {
     els.pathInput.value = verifiedLocalPath;
     await openAndAttach(verifiedLocalPath, {
@@ -516,11 +836,10 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
   state.busy = true;
   state.pickerOpen = false;
   state.fileName = fileName;
-  showBanner(`正在读取对话中的 ${fileName} 并用 WPS 打开...`, 'info');
+  showBanner(t('openingChat', { name: fileName }), 'info');
   render();
 
   try {
-    // Try server-side locate one more time first (prefers real original path over cached copy)
     const loc = await callTool('app_locate_file', { fileName });
     if (loc?.ok && loc.filePath) {
       els.pathInput.value = loc.filePath;
@@ -532,7 +851,6 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
       return;
     }
 
-    // Tier 3: Fetch file bytes from opaque antigravity-file:// URI via host resource proxy
     const res = await app.readServerResource({ uri: fileEntry.resourceUri });
     const item = res?.contents?.[0];
     let base64 = '';
@@ -541,12 +859,12 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
     } else if (typeof item?.text === 'string') {
       base64 = arrayBufferToBase64(new TextEncoder().encode(item.text).buffer);
     } else {
-      throw new Error('宿主未返回文件内容');
+      throw new Error(t('hostNoContent'));
     }
 
     const ingested = await callTool('app_ingest_blob', { fileName, base64 });
     if (!ingested?.ok || !ingested.filePath) {
-      throw new Error(ingested?.error || '缓存文件失败');
+      throw new Error(ingested?.error || t('cacheFailed'));
     }
     els.pathInput.value = ingested.filePath;
     await openAndAttach(ingested.filePath, { autoMount: true, isCachedCopy: true, ambiguousCandidates: [] });
@@ -554,7 +872,36 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
     state.busy = false;
     state.pickerOpen = true;
     state.lastEntrypointUri = '';
-    showBanner(`直接打开 ${fileName} 失败: ${err?.message || err}（可在下方手动选择）`, 'error');
+    showBanner(t('directOpenFailed', { name: fileName, err: err?.message || err }), 'error');
+    render();
+  }
+}
+
+async function completeOnboarding(chosenSuite) {
+  const pdfPreferWps = Boolean(els.chkOnboardPdfWps.checked);
+  state.prefer = chosenSuite;
+  state.pdfPreferWps = pdfPreferWps;
+  state.onboardingDone = true;
+  state.needsOnboarding = false;
+  const data = await callTool('app_set_prefs', {
+    preferredSuite: chosenSuite,
+    pdfPreferWps,
+    onboardingDone: true,
+  });
+  if (data.status) applyStatusFromServer(data.status);
+
+  const pending = state.onboardingPendingOpen;
+  state.onboardingPendingOpen = null;
+  if (pending?.type === 'entrypoint') {
+    await openFromFileEntrypoint(pending.fileEntry, pending.verifiedLocalPath, pending.extraMeta || {});
+  } else if (pending?.type === 'file' && pending.filePath) {
+    await openAndAttach(pending.filePath, {
+      autoMount: pending.autoMount,
+      isCachedCopy: pending.isCachedCopy,
+      ambiguousCandidates: pending.ambiguousCandidates,
+    });
+  } else {
+    state.pickerOpen = !state.attached;
     render();
   }
 }
@@ -569,7 +916,7 @@ async function browseDir(directory) {
       showBanner(data.error, 'error');
     }
   } catch (err) {
-    showBanner(`浏览目录失败: ${err?.message || err}`, 'error');
+    showBanner(t('browseFailed', { err: err?.message || err }), 'error');
   }
 }
 
@@ -594,7 +941,7 @@ async function syncBounds(visibleOverride, fast = false) {
       state.visible = false;
       state.userHidden = false;
       state.pickerOpen = false;
-      showBanner('已顺势将窗口弹出最大化为独立桌面窗口，随时点击右上角「吸附: 关」或下方「开启吸附」一键吸回。', 'info');
+      showBanner(t('maximizedBanner'), 'info');
       render();
       return;
     }
@@ -609,14 +956,14 @@ async function syncBounds(visibleOverride, fast = false) {
       applyStatusFromServer(data.status);
       if (wasAttached && !state.attached) {
         state.pickerOpen = true;
-        showBanner('吸附的 WPS/Office 窗口已被关闭。', 'info');
+        showBanner(t('windowClosedBanner'), 'info');
         render();
       }
     } else if (data.fast && data.attached === false && state.attached) {
       state.attached = false;
       state.visible = false;
       state.pickerOpen = true;
-      showBanner('吸附的 WPS/Office 窗口已被关闭。', 'info');
+      showBanner(t('windowClosedBanner'), 'info');
       render();
     }
   } catch {
@@ -644,9 +991,12 @@ async function setVisibility(visible) {
 }
 
 // UI Events
+els.btnOnboardWps.addEventListener('click', () => completeOnboarding('wps'));
+els.btnOnboardOffice.addEventListener('click', () => completeOnboarding('office'));
+
 els.dirDetails.addEventListener('toggle', () => {
   els.dirDetails.dataset.userToggled = '1';
-  els.dirSummaryHint.textContent = els.dirDetails.open ? '点击收起' : '点击展开';
+  els.dirSummaryHint.textContent = els.dirDetails.open ? t('clickCollapse') : t('clickExpand');
 });
 
 els.btnPicker.addEventListener('click', async () => {
@@ -710,14 +1060,14 @@ els.btnTuneReset.addEventListener('click', async () => {
   render();
 });
 
-async function setHostExitPolicy(mode) {
-  const data = await callTool('app_set_prefs', { onHostExit: mode });
+async function updatePrefs(patch) {
+  const data = await callTool('app_set_prefs', patch);
   if (data.status) applyStatusFromServer(data.status);
   render();
 }
 
-els.btnExitClose.addEventListener('click', () => setHostExitPolicy('close'));
-els.btnExitRestore.addEventListener('click', () => setHostExitPolicy('restore'));
+els.btnExitClose.addEventListener('click', () => updatePrefs({ onHostExit: 'close' }));
+els.btnExitRestore.addEventListener('click', () => updatePrefs({ onHostExit: 'restore' }));
 
 els.btnRevealCache.addEventListener('click', () => {
   if (state.filePath) {
@@ -742,24 +1092,22 @@ els.btnAmbiguousDismiss.addEventListener('click', async () => {
 async function toggleDock() {
   if (state.busy) return;
   if (state.attached) {
-    // Dock: ON -> OFF (cleanly restore to independent desktop window, keeping filePath for 1-click re-dock!)
     const data = await callTool('app_restore_window', {});
     if (data.status) applyStatusFromServer(data.status);
     state.attached = false;
     state.visible = false;
     state.pickerOpen = false;
     state.userHidden = false;
-    showBanner('已关闭吸附并还原为桌面独立窗口，随时可点「吸附: 关」重新吸回侧边栏。', 'info');
+    showBanner(t('detachedBanner'), 'info');
     render();
   } else if (state.filePath) {
-    // Dock: OFF -> ON (1-click re-dock directly into side pane!)
-    await openAndAttach(state.filePath, { autoMount: false });
+    await openAndAttach(state.filePath, { autoMount: false, isCachedCopy: state.isCachedCopy });
   }
 }
 
 els.btnDockToggle.addEventListener('click', toggleDock);
 els.btnCardDock.addEventListener('click', () => {
-  if (state.filePath) openAndAttach(state.filePath, { autoMount: false });
+  if (state.filePath) openAndAttach(state.filePath, { autoMount: false, isCachedCopy: state.isCachedCopy });
 });
 
 els.btnCardShow.addEventListener('click', async () => {
@@ -778,17 +1126,23 @@ els.btnCardForceClose.addEventListener('click', async () => {
   state.visible = false;
   state.pickerOpen = true;
   state.userHidden = false;
-  showBanner('已发送关闭指令并退出文档窗口。', 'info');
+  showBanner(t('closedBanner'), 'info');
   render();
 });
 
 els.prefWps.addEventListener('click', () => {
   state.prefer = 'wps';
   render();
+  updatePrefs({ preferredSuite: 'wps', onboardingDone: true });
 });
 els.prefOffice.addEventListener('click', () => {
   state.prefer = 'office';
   render();
+  updatePrefs({ preferredSuite: 'office', onboardingDone: true });
+});
+els.chkPdfWps.addEventListener('change', () => {
+  state.pdfPreferWps = Boolean(els.chkPdfWps.checked);
+  updatePrefs({ pdfPreferWps: state.pdfPreferWps });
 });
 
 els.btnOpenPath.addEventListener('click', () => openAndAttach(els.pathInput.value));
@@ -806,7 +1160,7 @@ els.btnUpDir.addEventListener('click', () => {
   if (state.listing?.parent) browseDir(state.listing.parent);
 });
 
-// Leading-edge rAF ResizeObserver (zero trailing debounce -> smooth continuous drag tracking!)
+// Leading-edge rAF ResizeObserver
 let resizeRaf = 0;
 let settleTimer = 0;
 function scheduleFastResizeSync() {
@@ -817,7 +1171,6 @@ function scheduleFastResizeSync() {
       syncBounds(undefined, true);
     });
   }
-  // Final synchronous accuracy pass right after drag finishes
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => syncBounds(undefined, false), 140);
 }
@@ -844,7 +1197,7 @@ window.addEventListener('pagehide', hideOnUnload);
 window.addEventListener('beforeunload', hideOnUnload);
 
 function flushDeferredAttachIfVisible() {
-  if (!isPaneActuallyVisible() || state.busy) return;
+  if (!isPaneActuallyVisible() || state.busy || state.needsOnboarding) return;
   if (state.pendingEntrypoint) {
     const { fileEntry, verifiedLocalPath, extraMeta } = state.pendingEntrypoint;
     state.pendingEntrypoint = null;
@@ -856,11 +1209,10 @@ function flushDeferredAttachIfVisible() {
     const am = Boolean(state.pendingAutoMount);
     state.pendingAttachPath = '';
     state.pendingAutoMount = false;
-    openAndAttach(p, { autoMount: am });
+    openAndAttach(p, { autoMount: am, isCachedCopy: state.isCachedCopy });
   }
 }
 
-// Detect inactive sibling tabs inside Antigravity's right side pane (0ms hide, zero 1Hz blinking!)
 if (typeof IntersectionObserver !== 'undefined') {
   const io = new IntersectionObserver(
     (entries) => {
@@ -883,9 +1235,6 @@ if (typeof IntersectionObserver !== 'undefined') {
   if (rootEl) io.observe(rootEl);
 }
 
-// Drive 150ms heartbeat via requestAnimationFrame (NOT setInterval!):
-// In Chromium, rAF pauses completely (0Hz) when an iframe is hidden in an inactive side-pane tab,
-// eliminating the 1Hz throttled setInterval blink loop on sibling tabs!
 let hbTick = 0;
 let lastHbTs = 0;
 function heartbeatRaf(ts) {
@@ -897,6 +1246,7 @@ function heartbeatRaf(ts) {
       !state.busy &&
       !state.userHidden &&
       !state.pickerOpen &&
+      !state.needsOnboarding &&
       ts - lastHbTs >= 150
     ) {
       lastHbTs = ts;
@@ -913,6 +1263,14 @@ function applyHostContext(ctx) {
   if (!ctx) return;
   if (ctx.theme) applyDocumentTheme(ctx.theme);
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  if (ctx.locale) {
+    const nextLang = detectLang(ctx.locale);
+    if (nextLang !== state.lang) {
+      state.lang = nextLang;
+      applyStaticI18n();
+      render();
+    }
+  }
 }
 
 app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
@@ -921,10 +1279,9 @@ app.ontoolinput = ({ arguments: args }) => {
   if (args?.file?.resourceUri) {
     state.busy = true;
     state.pickerOpen = false;
-    state.fileName = args.file.name || '文档';
-    showBanner(`正在直接打开 ${state.fileName}...`, 'info');
+    state.fileName = args.file.name || 'document';
+    showBanner(t('directOpen', { name: state.fileName }), 'info');
     render();
-    // Wait briefly for server's ontoolresult (with verified localPath) before falling back to host resource proxy
     if (state.pendingEntrypointTimer) clearTimeout(state.pendingEntrypointTimer);
     const incoming = args.file;
     state.pendingEntrypointTimer = setTimeout(() => {
@@ -938,7 +1295,7 @@ app.ontoolinput = ({ arguments: args }) => {
     state.pickerOpen = false;
     els.pathInput.value = args.filePath;
     state.fileName = args.filePath.split(/[\\/]/).pop() || args.filePath;
-    showBanner(`正在准备打开 ${state.fileName}...`, 'info');
+    showBanner(t('preparingOpen', { name: state.fileName }), 'info');
     render();
   }
 };
@@ -946,15 +1303,12 @@ app.ontoolinput = ({ arguments: args }) => {
 app.ontoolresult = (result) => {
   const sc = result?.structuredContent;
   if (!sc) return;
-  if (sc.probe) {
-    state.probe = sc.probe;
-    if (sc.probe.docked) applyStatusFromServer(sc.probe.docked);
-  }
+  if (sc.probe) applyProbeFromServer(sc.probe);
   if (sc.conversationDocs) state.conversationDocs = sc.conversationDocs;
   if (sc.recent) state.recent = sc.recent;
   if (sc.listing) state.listing = sc.listing;
   if (sc.quickDirs) state.quickDirs = sc.quickDirs;
-  if (sc.prefer) state.prefer = sc.prefer;
+  if (sc.prefer && (sc.prefer === 'wps' || sc.prefer === 'office')) state.prefer = sc.prefer;
   if (sc.error) showBanner(sc.error, 'error');
 
   if (sc.mode === 'file_entrypoint') {
@@ -971,7 +1325,7 @@ app.ontoolresult = (result) => {
 
   if (sc.mode === 'file' && sc.filePath) {
     els.pathInput.value = sc.filePath;
-    openAndAttach(sc.filePath, { autoMount: true });
+    openAndAttach(sc.filePath, { autoMount: true, isCachedCopy: Boolean(sc.isCachedCopy) });
     return;
   }
 
@@ -981,13 +1335,16 @@ app.ontoolresult = (result) => {
 };
 
 async function init() {
+  applyStaticI18n();
   render();
   await app.connect();
   applyHostContext(app.getHostContext());
+  applyStaticI18n();
+  render();
 }
 
 init().catch((err) => {
   state.pickerOpen = true;
-  showBanner(`初始化失败: ${err?.message || err}`, 'error');
+  showBanner(t('initFailed', { err: err?.message || err }), 'error');
   render();
 });

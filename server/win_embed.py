@@ -350,6 +350,21 @@ def enable_dpi_awareness():
         return "none"
 
 
+def get_dwm_frame_insets(hwnd):
+    """Return (left, top, right, bottom) invisible DWM resize-border insets for a top-level window."""
+    if not hwnd or not user32.IsWindow(hwnd):
+        return (0, 0, 0, 0)
+    wr = get_window_rect(hwnd, use_dwm=False)
+    dr = get_window_rect(hwnd, use_dwm=True)
+    if not wr or not dr:
+        return (0, 0, 0, 0)
+    il = max(0, min(24, dr[0] - wr[0]))
+    it = max(0, min(24, dr[1] - wr[1]))
+    ir = max(0, min(24, wr[2] - dr[2]))
+    ib = max(0, min(24, wr[3] - dr[3]))
+    return (il, it, ir, ib)
+
+
 def get_window_dpi_scale(hwnd):
     try:
         user32.GetDpiForWindow.argtypes = [wintypes.HWND]
@@ -741,6 +756,20 @@ def find_topbar_beacon(host_rect, pane_w_css, pane_h_css, scale):
 # ---------------------------------------------------------------------------
 WPS_EXE_NAMES = {"wps.exe", "et.exe", "wpp.exe", "wpsoffice.exe", "ksolaunch.exe"}
 OFFICE_EXE_NAMES = {"winword.exe", "excel.exe", "powerpnt.exe"}
+OFFICE_EXE_BY_KIND = {
+    "word": "winword.exe",
+    "excel": "excel.exe",
+    "ppt": "powerpnt.exe",
+    "pdf": "winword.exe",
+}
+OFFICE_CLASS_BY_KIND = {
+    "word": "OpusApp",
+    "excel": "XLMAIN",
+    "ppt": "PPTFrameClass",
+    "pdf": "OpusApp",
+}
+WPS_ONLY_EXTS = {".wps", ".et", ".dps", ".ofd"}
+PDF_EXTS = {".pdf"}
 
 EXT_TO_APP = {
     ".doc": "word", ".docx": "word", ".rtf": "word", ".odt": "word", ".wps": "word", ".dotx": "word", ".dot": "word",
@@ -977,6 +1006,9 @@ class DockController:
         self.margin_bottom_css = 2.0
         self.margin_top_extra_css = 0.0
         self.on_host_exit = "close"  # "close" (default: WM_CLOSE with Antigravity) or "restore" (detach to desktop)
+        self.preferred_suite = ""    # "" (auto) | "wps" | "office"
+        self.onboarding_done = False
+        self.pdf_prefer_wps = True   # When Office is preferred & WPS is installed, route .pdf to WPS
         self._load_prefs()
 
         # Visibility & heartbeat state
@@ -1022,6 +1054,13 @@ class DockController:
             exit_mode = str(data.get("onHostExit", self.on_host_exit)).strip().lower()
             if exit_mode in ("close", "restore"):
                 self.on_host_exit = exit_mode
+            pref_suite = str(data.get("preferredSuite", self.preferred_suite)).strip().lower()
+            if pref_suite in ("wps", "office"):
+                self.preferred_suite = pref_suite
+            if "onboardingDone" in data:
+                self.onboarding_done = bool(data.get("onboardingDone"))
+            if "pdfPreferWps" in data:
+                self.pdf_prefer_wps = bool(data.get("pdfPreferWps"))
         except Exception:
             pass
 
@@ -1036,20 +1075,43 @@ class DockController:
                     "marginBottomCss": self.margin_bottom_css,
                     "marginTopExtraCss": self.margin_top_extra_css,
                     "onHostExit": self.on_host_exit,
+                    "preferredSuite": self.preferred_suite,
+                    "onboardingDone": self.onboarding_done,
+                    "pdfPreferWps": self.pdf_prefer_wps,
                 }, f, indent=2)
         except Exception:
             pass
+
+    def _effective_preferred_suite(self, wps=None, office=None):
+        if self.preferred_suite == "wps" and wps:
+            return "wps"
+        if self.preferred_suite == "office" and office:
+            return "office"
+        if wps:
+            return "wps"
+        if office:
+            return "office"
+        return "none"
 
     def probe(self):
         wps = detect_wps()
         office = detect_office()
         host = find_antigravity_hwnd()
+        eff_pref = self._effective_preferred_suite(wps, office)
+        needs_onboarding = bool(wps and office and not self.onboarding_done)
         return {
             "ok": True,
             "dpiMode": self.dpi_mode,
             "wps": wps,
             "office": office,
-            "preferredSuite": "wps" if wps else ("office" if office else "none"),
+            "preferredSuite": eff_pref,
+            "needsOnboarding": needs_onboarding,
+            "prefs": {
+                "preferredSuite": eff_pref if eff_pref in ("wps", "office") else "wps",
+                "onboardingDone": self.onboarding_done,
+                "pdfPreferWps": self.pdf_prefer_wps,
+                "onHostExit": self.on_host_exit,
+            },
             "hostWindow": host,
             "docked": self.get_status(),
         }
@@ -1081,6 +1143,9 @@ class DockController:
                     "topExtra": self.margin_top_extra_css,
                 },
                 "onHostExit": self.on_host_exit,
+                "preferredSuite": self.preferred_suite or "wps",
+                "onboardingDone": self.onboarding_done,
+                "pdfPreferWps": self.pdf_prefer_wps,
                 "beaconDetected": self.beacon_detected,
                 "paneRightInsetPx": self.pane_right_inset_px,
                 "lastRect": self.last_synced_rect,
@@ -1542,18 +1607,9 @@ class DockController:
             self._prepare_normal_placement_locked(hwnd)
             time.sleep(0.04)
 
-        # IMPORTANT: Modern WPS (Qt5/DWM custom chrome) already has no standard Windows titlebar.
-        # Stripping WS_CAPTION/WS_THICKFRAME from WPS breaks its WM_NCCALCSIZE & DWM ribbon repaint
-        # (causing transparent/unpainted ribbon areas!). Only strip standard borders for Microsoft Office.
-        if suite != "wps":
-            cur_style = int(GetWindowLongPtrW(hwnd, GWL_STYLE))
-            strip_mask = (
-                WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME
-                | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
-            )
-            new_style = (cur_style & ~strip_mask) | WS_VISIBLE
-            SetWindowLongPtrW(hwnd, GWL_STYLE, LONG_PTR(new_style))
-
+        # Keep native GWL_STYLE intact for BOTH modern WPS (Qt5/DWM) and Microsoft Office 16+ (NetUI/DWM):
+        # Stripping WS_CAPTION/WS_THICKFRAME breaks WM_NCCALCSIZE & causes transparent/black ribbons.
+        # For Office 16+, invisible DWM resize borders are compensated cleanly via get_dwm_frame_insets() during SetWindowPos!
         SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(self.host_hwnd))
         if suite == "wps":
             self._hide_shadow_companions_locked(hwnd)
@@ -1615,7 +1671,34 @@ class DockController:
         if need_reveal and not was_visible:
             user32.ShowWindow(self.target_hwnd, SW_SHOW if bring_front else SW_SHOWNOACTIVATE)
 
-        ok = bool(user32.SetWindowPos(self.target_hwnd, HWND_TOP, x, y, w, h, flags))
+        # Compensate invisible DWM resize borders on Microsoft Office 16+ so visible edges snap pixel-tight
+        pos_x, pos_y, pos_w, pos_h = x, y, w, h
+        if self.target_suite == "office":
+            il, it, ir, ib = get_dwm_frame_insets(self.target_hwnd)
+            pos_x = x - il
+            pos_y = y - it
+            pos_w = w + il + ir
+            pos_h = h + it + ib
+
+        # CRITICAL for Microsoft Office 16+ (NetUI/Direct2D):
+        # Calling SetWindowPos on every 150ms heartbeat with an unchanged rect triggers WM_WINDOWPOSCHANGED
+        # and makes Word/Excel/PowerPoint flicker internally 6-7x/sec. Skip SetWindowPos when already aligned!
+        if was_visible and not need_reveal and not frame_changed:
+            cur_raw = get_window_rect(self.target_hwnd, use_dwm=False)
+            if cur_raw:
+                cur_w = cur_raw[2] - cur_raw[0]
+                cur_h = cur_raw[3] - cur_raw[1]
+                if (
+                    abs(cur_raw[0] - pos_x) <= 1
+                    and abs(cur_raw[1] - pos_y) <= 1
+                    and abs(cur_w - pos_w) <= 1
+                    and abs(cur_h - pos_h) <= 1
+                ):
+                    self.last_synced_rect = [x, y, w, h]
+                    self.currently_shown = True
+                    return True
+
+        ok = bool(user32.SetWindowPos(self.target_hwnd, HWND_TOP, pos_x, pos_y, pos_w, pos_h, flags))
 
         if need_reveal:
             # Force Qt/WPS GPU surface to repaint immediately (fixes blank/transparent window after SW_HIDE)
@@ -1638,8 +1721,8 @@ class DockController:
             self._hide_shadow_companions_locked(self.target_hwnd)
         self.currently_shown = False
 
-    def _launch_and_find_window(self, file_path, prefer="wps"):
-        """Launch document in WPS (priority) or Office (fallback) and wait for its HWND."""
+    def _launch_and_find_window(self, file_path, prefer=None):
+        """Launch document in WPS or Microsoft Office (with smart format routing) and capture its HWND."""
         file_path = os.path.abspath(file_path)
         if not os.path.isfile(file_path):
             return None, "", f"文件不存在: {file_path}"
@@ -1652,10 +1735,24 @@ class DockController:
         wps = detect_wps()
         office = detect_office()
 
-        order = ["wps", "office"] if prefer != "office" else ["office", "wps"]
+        eff_prefer = prefer if prefer in ("wps", "office") else self._effective_preferred_suite(wps, office)
+
+        # Smart format routing:
+        # 1. WPS-exclusive formats (.wps/.et/.dps/.ofd) ALWAYS require WPS
+        if ext in WPS_ONLY_EXTS:
+            if not wps:
+                return None, "", f"格式 {ext} 为 WPS 专属格式，当前未在本机检测到 WPS Office。"
+            order = ["wps"]
+        # 2. PDF when Office is preferred: route to WPS if pdf_prefer_wps is enabled & WPS is available
+        elif ext in PDF_EXTS and eff_prefer == "office" and self.pdf_prefer_wps and wps:
+            order = ["wps", "office"]
+        else:
+            order = ["wps", "office"] if eff_prefer != "office" else ["office", "wps"]
+
         chosen_suite = ""
         cmd = None
         target_exes = set()
+        expected_office_class = ""
 
         for suite in order:
             if suite == "wps" and wps:
@@ -1686,15 +1783,29 @@ class DockController:
                     exe = office.get("word")
                 if exe and os.path.isfile(exe):
                     chosen_suite = "office"
-                    if kind in ("word", "excel", "pdf"):
+                    expected_office_class = OFFICE_CLASS_BY_KIND.get(kind, "")
+                    target_exes = {OFFICE_EXE_BY_KIND.get(kind, "winword.exe")}
+                    if kind in ("word", "pdf"):
+                        # /n = isolated Word instance, /q = skip splash screen
+                        cmd = [exe, "/n", "/q", file_path]
+                    elif kind == "excel":
+                        # /x = isolated Excel instance
                         cmd = [exe, "/x", file_path]
                     else:
+                        # PowerPoint opens each .pptx in its own PPTFrameClass top-level window
                         cmd = [exe, file_path]
-                    target_exes = OFFICE_EXE_NAMES
                     break
 
         if not cmd:
-            return None, "", "未在本机检测到 WPS Office 或 Microsoft Office。"
+            return None, "", "未在本机检测到可用的 WPS Office 或 Microsoft Office。"
+
+        def is_valid_suite_window(w):
+            if w["exe"] not in target_exes:
+                return False
+            if chosen_suite == "office" and expected_office_class:
+                if w["className"] != expected_office_class:
+                    return False
+            return True
 
         # Fast path 1: reuse alive docked window if this exact file is already open in it
         if (
@@ -1706,9 +1817,10 @@ class DockController:
                 or (file_stem and file_stem in get_window_text(self.target_hwnd).lower())
             )
         ):
-            return self.target_hwnd, chosen_suite, ""
+            if chosen_suite != "office" or not expected_office_class or get_window_class(self.target_hwnd) == expected_office_class:
+                return self.target_hwnd, chosen_suite, ""
 
-        # Fast path 2: reuse alive user-detached window (even if minimized!) without relaunching WPS (0 flash!)
+        # Fast path 2: reuse alive user-detached window (even if minimized!) without relaunching (0 flash!)
         if (
             self.detached_hwnd
             and user32.IsWindow(self.detached_hwnd)
@@ -1718,9 +1830,10 @@ class DockController:
                 or (file_stem and file_stem in get_window_text(self.detached_hwnd).lower())
             )
         ):
-            return self.detached_hwnd, chosen_suite, ""
+            if chosen_suite != "office" or not expected_office_class or get_window_class(self.detached_hwnd) == expected_office_class:
+                return self.detached_hwnd, chosen_suite, ""
 
-        before_windows = {w["hwnd"]: w for w in list_visible_windows() if w["exe"] in target_exes}
+        before_windows = {w["hwnd"]: w for w in list_visible_windows() if is_valid_suite_window(w)}
 
         # Check if the file is ALREADY open in an existing window (including minimized windows!)
         for hwnd, w in before_windows.items():
@@ -1751,7 +1864,7 @@ class DockController:
 
         while time.time() < deadline:
             time.sleep(0.18)
-            now_windows = [w for w in list_visible_windows() if w["exe"] in target_exes]
+            now_windows = [w for w in list_visible_windows() if is_valid_suite_window(w)]
             for w in now_windows:
                 if w["width"] < 380 or w["height"] < 260:
                     continue
@@ -1781,20 +1894,20 @@ class DockController:
         if not chosen_hwnd and existing_docked_wps and user32.IsWindow(self.target_hwnd):
             chosen_hwnd = self.target_hwnd
         if not chosen_hwnd:
-            # Last resort: pick the largest visible WPS window
+            # Last resort: pick the largest visible window of the exact suite/class
             now_windows = [
                 w for w in list_visible_windows()
-                if w["exe"] in target_exes and w["width"] >= 400 and w["height"] >= 300
+                if is_valid_suite_window(w) and w["width"] >= 400 and w["height"] >= 300
             ]
             if now_windows:
                 now_windows.sort(key=lambda w: w["width"] * w["height"], reverse=True)
                 chosen_hwnd = now_windows[0]["hwnd"]
 
         if not chosen_hwnd:
-            return None, chosen_suite, f"已启动 {chosen_suite.upper()}，但在超时内未捕获到文档窗口句柄（请确认 WPS 未以管理员身份单独运行）。"
+            return None, chosen_suite, f"已启动 {chosen_suite.upper()}，但在超时内未捕获到文档窗口句柄（请确认软件未以管理员身份单独运行）。"
         return chosen_hwnd, chosen_suite, ""
 
-    def attach_file(self, file_path, pane_w_css=None, pane_h_css=None, top_bar_css=40, dpr=1.0, prefer="wps", auto_mount=False):
+    def attach_file(self, file_path, pane_w_css=None, pane_h_css=None, top_bar_css=40, dpr=1.0, prefer=None, auto_mount=False):
         norm_target = os.path.abspath(file_path) if file_path else ""
         with self.lock:
             # If Antigravity remounted the iframe on conversation switch-back, NEVER forcibly re-dock or flash
@@ -1966,12 +2079,20 @@ class DockController:
                 self._sync_position_locked(show=True)
             return {"ok": True, "status": self.get_status()}
 
-    def set_prefs(self, on_host_exit=None):
+    def set_prefs(self, on_host_exit=None, preferred_suite=None, onboarding_done=None, pdf_prefer_wps=None):
         with self.lock:
             if on_host_exit is not None:
                 mode = str(on_host_exit).strip().lower()
                 if mode in ("close", "restore"):
                     self.on_host_exit = mode
+            if preferred_suite is not None:
+                suite = str(preferred_suite).strip().lower()
+                if suite in ("wps", "office"):
+                    self.preferred_suite = suite
+            if onboarding_done is not None:
+                self.onboarding_done = bool(onboarding_done)
+            if pdf_prefer_wps is not None:
+                self.pdf_prefer_wps = bool(pdf_prefer_wps)
             self._save_prefs()
             return {"ok": True, "status": self.get_status()}
 
@@ -2321,7 +2442,7 @@ def run_worker(prefs_path=None):
                     pane_h_css=params.get("paneHeightCss"),
                     top_bar_css=params.get("topBarCss", 40),
                     dpr=params.get("dpr", 1.0),
-                    prefer=params.get("prefer", "wps"),
+                    prefer=params.get("prefer"),
                     auto_mount=bool(params.get("autoMount", False)),
                 )
             elif action == "sync":
@@ -2344,6 +2465,9 @@ def run_worker(prefs_path=None):
             elif action == "prefs":
                 res = ctrl.set_prefs(
                     on_host_exit=params.get("onHostExit"),
+                    preferred_suite=params.get("preferredSuite"),
+                    onboarding_done=params.get("onboardingDone"),
+                    pdf_prefer_wps=params.get("pdfPreferWps"),
                 )
             elif action == "refresh":
                 res = ctrl.refresh_dock()
@@ -2384,16 +2508,19 @@ def main():
     if "--dock" in args:
         idx = args.index("--dock")
         if idx + 1 >= len(args):
-            print("Usage: win_embed.py --dock <filePath> [--seconds=15]", file=sys.stderr)
+            print("Usage: win_embed.py --dock <filePath> [--seconds=15] [--prefer=wps|office]", file=sys.stderr)
             sys.exit(2)
         fpath = args[idx + 1]
         secs = 15
+        prefer_arg = None
         for a in args:
             if a.startswith("--seconds="):
                 secs = int(a.split("=", 1)[1])
+            elif a.startswith("--prefer="):
+                prefer_arg = a.split("=", 1)[1].strip().lower()
         ctrl = DockController(prefs_path=prefs_path)
         ctrl.heartbeat_timeout_sec = 3600  # CLI test mode: no iframe heartbeat
-        res = ctrl.attach_file(fpath)
+        res = ctrl.attach_file(fpath, prefer=prefer_arg)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         if res.get("ok"):
             print(f"Docked! Holding for {secs}s (Ctrl+C to restore immediately)...", flush=True)

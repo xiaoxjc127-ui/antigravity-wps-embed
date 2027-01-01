@@ -21,7 +21,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const PY_WORKER = path.join(PLUGIN_ROOT, 'server', 'win_embed.py');
 const APP_HTML_PATH = path.join(PLUGIN_ROOT, 'dist', 'app.html');
 const APP_URI = 'ui://wps-embed/app.html';
-const VERSION = '1.5.5';
+const VERSION = '1.6.0';
 
 // All formats WPS Office natively renders & edits cleanly.
 // Strictly excludes Antigravity-native formats (.md, .txt, .json, .yaml, code, images, etc.).
@@ -677,7 +677,7 @@ registerAppTool(
         fileName: localPath ? path.basename(localPath) : name,
         isCachedCopy: isCachedIngestPath(localPath),
         ambiguousCandidates,
-        prefer: 'wps',
+        prefer: probe?.preferredSuite === 'office' ? 'office' : 'wps',
         probe,
         conversationDocs: convCtx.docs,
         recent,
@@ -734,7 +734,8 @@ registerAppTool(
         mode: exists ? 'file' : 'browse',
         filePath: exists ? norm : '',
         fileName: exists ? path.basename(norm) : '',
-        prefer: args.prefer || 'wps',
+        isCachedCopy: isCachedIngestPath(norm),
+        prefer: args.prefer || (probe?.preferredSuite === 'office' ? 'office' : 'wps'),
         probe,
         conversationDocs: convCtx.docs,
         recent,
@@ -871,7 +872,7 @@ registerAppTool(
       paneHeightCss: params.paneHeightCss,
       topBarCss: params.topBarCss ?? 40,
       dpr: params.dpr || 1.0,
-      prefer: params.prefer || 'wps',
+      prefer: params.prefer || undefined,
       autoMount: Boolean(params.autoMount),
     }, 25000);
     const isCachedCopy = isCachedIngestPath(norm);
@@ -944,9 +945,12 @@ registerAppTool(
   'app_set_prefs',
   {
     title: 'Update Plugin Preferences',
-    description: 'Updates persistent lifecycle preferences such as host-exit behavior (close vs restore).',
+    description: 'Updates persistent suite and lifecycle preferences (preferredSuite, onboardingDone, pdfPreferWps, onHostExit).',
     inputSchema: z.object({
       onHostExit: z.enum(['close', 'restore']).optional(),
+      preferredSuite: z.enum(['wps', 'office']).optional(),
+      onboardingDone: z.boolean().optional(),
+      pdfPreferWps: z.boolean().optional(),
     }),
     _meta: { ui: { visibility: ['app'] } },
   },

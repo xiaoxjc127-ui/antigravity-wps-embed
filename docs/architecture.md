@@ -39,5 +39,9 @@
 5. **Safe Cached-Copy & Ambiguous-Filename Handling**
    - Tier 3 host-resource blobs are stored in `${PLUGIN_DATA}/ingested/` and explicitly tagged `isCachedCopy: true`, activating a persistent top warning strip (`#cache-bar`) and Explorer reveal button so users never confuse a cached copy with an on-disk original.
    - `locateLocalFileWithMeta()` detects duplicate filename matches across active conversation/workspace scopes and surfaces a non-blocking switcher strip (`#ambiguous-bar`).
-6. **Smooth Side-Pane Divider Resizing & Registry Launch Templates**
+6. **Microsoft Office 16+ Native Support & Smart Format Routing**
+   - Uses per-app isolated launch flags (`WINWORD.EXE /n /q`, `EXCEL.EXE /x`, `POWERPNT.EXE`) and strict top-level window class matching (`OpusApp`, `XLMAIN`, `PPTFrameClass`) to reject splash screens (`MsoSplash`) and dialogs.
+   - Keeps Office 16+ `GWL_STYLE` intact (preventing NetUI/DWM ribbon corruption) and compensates invisible DWM resize borders via `get_dwm_frame_insets()` (`DWMWA_EXTENDED_FRAME_BOUNDS` vs `GetWindowRect`) during `SetWindowPos`.
+   - Routes WPS-only formats (`.wps`/`.et`/`.dps`/`.ofd`) and optional `.pdf` (`pdfPreferWps`) to WPS automatically when Office is preferred.
+7. **Smooth Side-Pane Divider Resizing & Registry Launch Templates**
    Frontend uses leading-edge `requestAnimationFrame` single-slot coalescing (zero trailing debounce), backend uses `SWP_ASYNCWINDOWPOS`, and `detect_wps()` parses dynamic `shell\open\command` registry templates via `shlex.split` + `subprocess.Popen(..., shell=False)` for safe, forward-compatible launching across WPS versions.

@@ -312,6 +312,88 @@ html, body {
   gap: 12px;
 }
 
+/* First-Run Onboarding Card */
+.onboarding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.onboarding-head strong {
+  display: block;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.onboarding-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.choice-card {
+  appearance: none;
+  text-align: left;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border-primary, rgba(128, 128, 128, 0.3));
+  background: var(--color-background-primary, rgba(255, 255, 255, 0.03));
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.choice-wps:hover {
+  border-color: rgba(235, 64, 52, 0.65);
+  background: rgba(235, 64, 52, 0.1);
+}
+
+.choice-office:hover {
+  border-color: rgba(43, 120, 230, 0.65);
+  background: rgba(43, 120, 230, 0.1);
+}
+
+.choice-title {
+  font-weight: 700;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.choice-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(235, 64, 52, 0.18);
+  color: #ff7a70;
+}
+
+.choice-tag-blue {
+  background: rgba(43, 120, 230, 0.18);
+  color: #63a4ff;
+}
+
+.onboard-opt,
+.pdf-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.suite-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .banner {
   padding: 8px 10px;
   border-radius: 8px;

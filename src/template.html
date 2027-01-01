@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WPS 嵌入</title>
+  <title>WPS / Office Embed</title>
   <style>/*__INLINE_CSS__*/</style>
 </head>
 <body>
@@ -14,81 +14,101 @@
       <div class="dock-beacon" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       <div class="topbar-left">
         <span id="suite-badge" class="badge badge-idle">WPS</span>
-        <span id="cache-badge" class="badge badge-cache hidden" title="当前为插件临时缓存副本，Ctrl+S 不会回写原文件">缓存副本</span>
-        <span id="status-dot" class="dot dot-idle" title="未吸附"></span>
+        <span id="cache-badge" class="badge badge-cache hidden" data-i18n="cacheBadge" data-i18n-title="cacheBadgeTitle">缓存副本</span>
+        <span id="status-dot" class="dot dot-idle"></span>
         <span id="file-title" class="file-title" title="">未打开文档</span>
       </div>
       <div class="topbar-actions">
-        <button id="btn-picker" class="btn" title="打开或切换本地文档">文件</button>
-        <button id="btn-refresh" class="btn" title="重新校准贴合位置" disabled>刷新</button>
-        <button id="btn-toggle-vis" class="btn" title="临时隐藏/显示吸附窗口" disabled>隐藏</button>
-        <button id="btn-tune" class="btn" title="实时微调边缘贴合像素">微调</button>
-        <button id="btn-dock-toggle" class="btn btn-dock-off" title="开启或关闭侧边栏窗口吸附" disabled>吸附: 关</button>
+        <button id="btn-picker" class="btn" data-i18n="btnFile" data-i18n-title="btnFileTitle">文件</button>
+        <button id="btn-refresh" class="btn" data-i18n="btnRefresh" data-i18n-title="btnRefreshTitle" disabled>刷新</button>
+        <button id="btn-toggle-vis" class="btn" data-i18n="btnHide" data-i18n-title="btnHideTitle" disabled>隐藏</button>
+        <button id="btn-tune" class="btn" data-i18n="btnTune" data-i18n-title="btnTuneTitle">微调</button>
+        <button id="btn-dock-toggle" class="btn btn-dock-off" disabled>吸附: 关</button>
       </div>
     </header>
 
-    <!-- Cache-Copy Warning Strip (always stays visible above docked WPS when viewing an ingested blob copy) -->
+    <!-- Cache-Copy Warning Strip (always stays visible above docked WPS/Office when viewing an ingested blob copy) -->
     <div id="cache-bar" class="notice-bar notice-cache hidden">
-      <span class="notice-text">⚠ 当前打开的是对话临时缓存副本，<code>Ctrl+S</code> 仅保存到缓存目录、不会回写原文件</span>
-      <button id="btn-reveal-cache" class="btn-mini" title="在资源管理器中定位该缓存副本">打开缓存目录</button>
+      <span id="cache-bar-text" class="notice-text" data-i18n="cacheBarText">⚠ 当前打开的是对话临时缓存副本，Ctrl+S 仅保存到缓存目录、不会回写原文件</span>
+      <button id="btn-reveal-cache" class="btn-mini" data-i18n="btnRevealCache" data-i18n-title="btnRevealCacheTitle">打开缓存目录</button>
     </div>
 
     <!-- Ambiguous Duplicate-Filename Strip (shown when multiple files share the same name) -->
     <div id="ambiguous-bar" class="notice-bar notice-info hidden">
-      <span id="ambiguous-text" class="notice-text">检测到多个同名文件，当前按最近对话/工作区优先打开</span>
+      <span id="ambiguous-text" class="notice-text">检测到多个同名文件</span>
       <div class="notice-actions">
-        <button id="btn-ambiguous-pick" class="btn-mini">切换同名文件</button>
-        <button id="btn-ambiguous-dismiss" class="btn-mini" title="关闭提示">✕</button>
+        <button id="btn-ambiguous-pick" class="btn-mini" data-i18n="btnSwitchDup">切换同名文件</button>
+        <button id="btn-ambiguous-dismiss" class="btn-mini" data-i18n-title="btnDismissTitle">✕</button>
       </div>
     </div>
 
     <!-- Live Margin Fine-Tune & Host-Exit Policy Strip (shifts docked window down while open) -->
     <div id="tune-bar" class="tune-bar hidden">
       <div class="tune-group">
-        <span>右边距</span>
+        <span data-i18n="marginRight">右边距</span>
         <button class="btn-mini" data-margin="right" data-delta="-2">-</button>
         <span id="val-right" class="tune-val">2</span>
         <button class="btn-mini" data-margin="right" data-delta="2">+</button>
       </div>
       <div class="tune-group">
-        <span>底边距</span>
+        <span data-i18n="marginBottom">底边距</span>
         <button class="btn-mini" data-margin="bottom" data-delta="-2">-</button>
         <span id="val-bottom" class="tune-val">2</span>
         <button class="btn-mini" data-margin="bottom" data-delta="2">+</button>
       </div>
       <div class="tune-group">
-        <span>顶留白</span>
+        <span data-i18n="marginTop">顶留白</span>
         <button class="btn-mini" data-margin="topExtra" data-delta="-2">-</button>
         <span id="val-top" class="tune-val">0</span>
         <button class="btn-mini" data-margin="topExtra" data-delta="2">+</button>
       </div>
-      <button id="btn-tune-reset" class="btn-mini" title="恢复默认边距">重置</button>
-      <div class="tune-group tune-exit" title="WPS 多标签合一模式下，「同步关闭」会向整个 WPS 窗口发送 WM_CLOSE（有未保存修改仍会弹出保存提示）；若桌面常开其他文档，建议改为「仅还原」">
-        <span>宿主退出</span>
-        <button id="btn-exit-close" class="btn-mini active">同步关闭</button>
-        <button id="btn-exit-restore" class="btn-mini">仅还原</button>
+      <button id="btn-tune-reset" class="btn-mini" data-i18n="btnReset" data-i18n-title="btnResetTitle">重置</button>
+      <div class="tune-group tune-exit" data-i18n-title="hostExitTitle">
+        <span data-i18n="hostExitLabel">宿主退出</span>
+        <button id="btn-exit-close" class="btn-mini active" data-i18n="hostExitClose">同步关闭</button>
+        <button id="btn-exit-restore" class="btn-mini" data-i18n="hostExitRestore">仅还原</button>
       </div>
     </div>
 
-    <!-- Main Surface (visible when no file is docked, hidden, or browsing files) -->
+    <!-- Main Surface (visible when onboarding, no file is docked, hidden, or browsing files) -->
     <main id="stage" class="stage">
       <div id="banner" class="banner hidden"></div>
 
-      <!-- Docked placeholder card (shown behind WPS or when user manually hides WPS) -->
+      <!-- First-Run Suite Selection Onboarding Card (shown once when both WPS and MS Office are detected) -->
+      <section id="onboarding-card" class="card onboarding-card hidden">
+        <div class="onboarding-head">
+          <strong data-i18n="onboardTitle">检测到本机同时安装了 WPS Office 与 Microsoft Office</strong>
+          <p class="muted small" data-i18n="onboardDesc">请选择默认优先使用的办公套件（随时可在「文件」面板中切换）：</p>
+        </div>
+        <div class="onboarding-choices">
+          <button id="btn-onboard-wps" class="choice-card choice-wps">
+            <div class="choice-title">WPS Office <span class="choice-tag" data-i18n="tagRecommended">全格式推荐</span></div>
+            <div class="choice-desc muted small" data-i18n="onboardWpsDesc">原生支持全部 23 种格式（Word / Excel / PPT / PDF / OFD / .wps/.et/.dps）</div>
+          </button>
+          <button id="btn-onboard-office" class="choice-card choice-office">
+            <div class="choice-title">Microsoft Office <span class="choice-tag choice-tag-blue" data-i18n="tagSdi">独立文档窗</span></div>
+            <div class="choice-desc muted small" data-i18n="onboardOfficeDesc">Word / Excel / PowerPoint 各自独立窗口，不牵连桌面其他标签页</div>
+          </button>
+        </div>
+        <label class="onboard-opt small muted">
+          <input id="chk-onboard-pdf-wps" type="checkbox" checked />
+          <span data-i18n="onboardPdfOpt">选择 Office 优先时，.pdf 与 WPS 专属格式（.wps/.et/.dps/.ofd）仍自动交给 WPS 打开</span>
+        </label>
+      </section>
+
+      <!-- Docked placeholder card (shown behind WPS/Office or when detached/hidden) -->
       <section id="docked-card" class="card docked-card hidden">
         <div class="docked-status-row">
-          <strong id="docked-state-text">WPS 窗口已吸附在下方区域</strong>
+          <strong id="docked-state-text">窗口已吸附在下方区域</strong>
           <span id="docked-meta" class="muted"></span>
         </div>
-        <p id="docked-hint" class="muted small">
-          如果 WPS 窗口未显示或位置略有偏差，可点击右上角「刷新」或「微调」实时校准；点击「还原」随时放回桌面独立窗口。
-        </p>
+        <p id="docked-hint" class="muted small"></p>
         <div class="row-actions">
-          <button id="btn-card-dock" class="btn btn-primary hidden">开启吸附</button>
-          <button id="btn-card-show" class="btn btn-primary">显示吸附窗口</button>
-          <button id="btn-card-refresh" class="btn">刷新吸附</button>
-          <button id="btn-card-restore" class="btn">关闭吸附（独立窗口）</button>
-          <button id="btn-card-force-close" class="btn btn-danger">彻底关闭窗口</button>
+          <button id="btn-card-dock" class="btn btn-primary hidden" data-i18n="btnEnableDock">开启吸附</button>
+          <button id="btn-card-show" class="btn btn-primary" data-i18n="btnShowDocked">显示吸附窗口</button>
+          <button id="btn-card-refresh" class="btn" data-i18n="btnRefreshDock">刷新吸附</button>
+          <button id="btn-card-restore" class="btn" data-i18n="btnDetachDesktop">关闭吸附（独立窗口）</button>
+          <button id="btn-card-force-close" class="btn btn-danger" data-i18n="btnForceClose">彻底关闭窗口</button>
         </div>
       </section>
 
@@ -96,25 +116,31 @@
       <section id="browser-panel" class="panel">
         <div class="env-bar">
           <div class="env-info">
-            <span id="env-wps" class="pill">检测 WPS 中...</span>
+            <span id="env-wps" class="pill">WPS</span>
             <span id="env-office" class="pill">Office</span>
-            <span id="env-host" class="pill">Antigravity 窗口</span>
+            <span id="env-host" class="pill">Antigravity</span>
           </div>
-          <div class="suite-switch" title="优先使用的软件">
-            <button id="pref-wps" class="seg active">WPS 优先</button>
-            <button id="pref-office" class="seg">Office 优先</button>
+          <div class="suite-controls">
+            <div class="suite-switch" data-i18n-title="suiteSwitchTitle">
+              <button id="pref-wps" class="seg active" data-i18n="prefWps">WPS 优先</button>
+              <button id="pref-office" class="seg" data-i18n="prefOffice">Office 优先</button>
+            </div>
+            <label id="pdf-wps-wrap" class="pdf-opt small muted hidden" data-i18n-title="pdfWpsTitle">
+              <input id="chk-pdf-wps" type="checkbox" checked />
+              <span data-i18n="pdfWpsLabel">PDF 走 WPS</span>
+            </label>
           </div>
         </div>
 
         <div class="path-input-row">
-          <input id="path-input" class="input" type="text" placeholder="粘贴本地 Word / Excel / PPT / PDF / OFD / CSV 路径后回车..." />
-          <button id="btn-open-path" class="btn btn-primary">嵌入打开</button>
+          <input id="path-input" class="input" type="text" data-i18n-placeholder="pathPlaceholder" placeholder="粘贴本地 Word / Excel / PPT / PDF / OFD / CSV 路径后回车..." />
+          <button id="btn-open-path" class="btn btn-primary" data-i18n="btnEmbedOpen">嵌入打开</button>
         </div>
 
         <!-- Priority 1: Current Conversation Docs -->
         <div id="conv-section" class="section hidden">
           <div class="section-head">
-            <span>当前对话中的文档（点击直开）</span>
+            <span data-i18n="secConvDocs">当前对话中的文档（点击直开）</span>
           </div>
           <div id="conv-list" class="file-list"></div>
         </div>
@@ -122,8 +148,8 @@
         <!-- Priority 2: Recent Opened -->
         <div id="recent-section" class="section hidden">
           <div class="section-head">
-            <span>最近打开</span>
-            <button id="btn-clear-recent" class="link-btn">清空</button>
+            <span data-i18n="secRecent">最近打开</span>
+            <button id="btn-clear-recent" class="link-btn" data-i18n="btnClear">清空</button>
           </div>
           <div id="recent-list" class="file-list"></div>
         </div>
@@ -131,13 +157,13 @@
         <!-- Secondary (Collapsible): Local Folder Browser -->
         <details id="dir-details" class="section dir-details">
           <summary class="dir-summary">
-            <span>文件夹目录浏览（备选）</span>
+            <span data-i18n="secFolderBrowser">文件夹目录浏览（备选）</span>
             <span id="dir-summary-hint" class="muted small">点击展开</span>
           </summary>
           <div class="dir-inner">
             <div id="quick-dirs" class="quick-dirs"></div>
             <div class="dir-bar">
-              <button id="btn-up-dir" class="btn-mini" title="上一级目录">↑ 上级</button>
+              <button id="btn-up-dir" class="btn-mini" data-i18n="btnUpDir" data-i18n-title="btnUpDirTitle">↑ 上级</button>
               <span id="cur-dir" class="cur-dir"></span>
             </div>
             <div id="dir-list" class="file-list"></div>

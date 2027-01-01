@@ -4,7 +4,7 @@
 
 # Antigravity WPS / Office Side-Pane Embed (`wps-embed`)
 
-**Dock real native WPS Office (primary) or Microsoft Office (experimental fallback) windows into the Google Antigravity App right side pane on Windows via Win32 Owner window docking.**
+**Dock real native WPS Office or Microsoft Office (Word / Excel / PowerPoint) windows into the Google Antigravity App right side pane on Windows via Win32 Owner window docking.**
 
 [中文](README.md) · [English](README_EN.md) · [Architecture & Internals](docs/architecture.md) · [Download Portable Zip](https://github.com/xiaoxjc127-ui/antigravity-wps-embed/releases/latest)
 
@@ -37,7 +37,7 @@
 
 Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side panes often struggle with slow initial parsing, broken math formulas/layouts, and read-only limitations.
 
-`wps-embed` docks your **real locally installed WPS Office (primary) or Microsoft Office (experimental fallback)** window into Antigravity's right side pane via Win32 Owner docking (`GWLP_HWNDPARENT`), giving you **native rendering and full editing** right next to your AI conversation.
+`wps-embed` docks your **real locally installed WPS Office or Microsoft Office** window (with a first-run preferred-suite selector) into Antigravity's right side pane via Win32 Owner docking (`GWLP_HWNDPARENT`), giving you **native rendering and full editing** right next to your AI conversation.
 
 | Aspect | Web / JS Document Viewers | **`wps-embed` (Native WPS / Office Dock)** |
 | :--- | :--- | :--- |
@@ -51,6 +51,10 @@ Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side 
 
 ## Key Features
 
+- **First-Run Suite Picker & Smart Format Routing**:
+  - When both **WPS Office** and **Microsoft Office** are detected on first launch, presents a clean onboarding picker to choose your default preferred suite (persisted to `prefs.json`, switchable anytime);
+  - In **Microsoft Office** mode, Word (`OpusApp`), Excel (`XLMAIN`), and PowerPoint (`PPTFrameClass`) each dock as independent per-document windows with automatic DWM invisible-border compensation, while WPS-only formats (`.wps`/`.et`/`.dps`/`.ofd`) and optionally `.pdf` auto-route to WPS when available.
+- **Automatic Bilingual UI (`zh` / `en`)**: Reads Antigravity's `hostContext.locale` to switch the entire side-pane UI seamlessly between Simplified Chinese and English with zero external dependencies.
 - **Click-to-Open from Chat & Safe Original-File Protection**:
   - Resolves clickable chat links back to the **real file on disk** first (`file://` → active conversation → recent conversations/history → workspace scan; displays a top-bar switcher banner if duplicate filenames are detected);
   - When a temporary chat attachment has no on-disk original and falls back to an ingested cached copy, displays a prominent amber **`[缓存副本]` (Cached Copy)** badge & warning bar clarifying that `Ctrl+S` only saves to the cache folder, with a one-click button to reveal it in Explorer.
@@ -84,8 +88,8 @@ Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side 
 - **OS**: Windows 10 / Windows 11
 - **Host**: Google Antigravity App (Desktop)
 - **Office Suite**:
-  - **WPS Office**: Primary, tested target (all 23 formats);
-  - **Microsoft Office**: Currently **experimental fallback** (dedicated Word / Excel / PowerPoint verification & first-run suite picker planned for `v1.6.0`).
+  - **WPS Office**: Full support for all 23 formats (verified on WPS 12.1);
+  - **Microsoft Office**: Full per-document window docking for Word, Excel, and PowerPoint (verified on Office 16); when both suites are installed, choose your preferred default on first launch with optional WPS routing for `.pdf` and WPS-only formats.
 - **Local Runtimes**: Node.js `>= 22` and Python `>= 3.9` (standard library only — no `pip install` needed)
 
 ---
@@ -97,7 +101,7 @@ Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side 
 | **OS** | Windows 11 (x64) | Verified |
 | **Antigravity App** | Desktop Electron App (2560×1528 single display, 150% DPI) | Verified |
 | **WPS Office** | WPS Office 12.1 (Word / Excel / PPT / PDF) | Primary verified |
-| **Microsoft Office** | Office 16 (`WINWORD` / `EXCEL` / `POWERPNT`) | Experimental fallback (`v1.6.0` focus) |
+| **Microsoft Office** | Office 16 (`WINWORD` / `EXCEL` / `POWERPNT`) | Verified across Word, Excel, and PowerPoint (DWM inset compensation + clean close) |
 | **Mixed Multi-Monitor DPI / HDR / Night Light** | Not exhaustively tested | Feedback welcome via Issues |
 
 ---
@@ -166,7 +170,7 @@ npm run build
 - **Same Privilege Level (UAC / UIPI)**: Run Antigravity and WPS/Office at the same standard user privilege level (do not run WPS elevated as Administrator).
 - **Z-Order Above Electron DOM Overlays**: Native owned windows always render above Electron HTML overlays. Antigravity's native `⋮` menu is auto-avoided, but other transient host popups over the right pane may still be covered — click **Hide** or **Dock: ON** to detach anytime.
 - **Narrow Split / Laptop Screen Width**: WPS enforces a minimum window width (~600–700px via `WM_GETMINMAXINFO`). In very narrow split panes, WPS may slightly exceed the pane width; widen the pane or toggle **Dock: ON** to detach.
-- **UI Language**: The side-pane control bar UI is currently in Simplified Chinese (repository docs are bilingual). Automatic locale syncing via Antigravity's `hostContext.locale` (English / Chinese) is planned for `v1.6.0`.
+- **UI Language**: Built-in Simplified Chinese & English UI automatically syncs with Antigravity's `hostContext.locale`.
 - **Why Owner Docking Instead of `SetParent`?** See [docs/architecture.md](docs/architecture.md).
 
 ---
