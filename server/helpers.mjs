@@ -26,6 +26,8 @@ export const WIN_PATH_RE = new RegExp(
 export const MAX_INGEST_BYTES = 100 * 1024 * 1024; // 100 MiB decoded cap
 
 const WIN_RESERVED_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
+const ALLOW_EMPTY_EXTS = new Set(['.csv', '.tsv']);
 
 export function isSupportedFileExt(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
@@ -126,11 +128,26 @@ export function validateIngestPayload(fileName, base64, maxBytes = MAX_INGEST_BY
   if (typeof base64 !== 'string') {
     return { ok: false, safeName: '', buf: null, error: '无效的文件内容载荷。' };
   }
+  const maxEncodedLen = Math.ceil(maxBytes / 3) * 4;
+  // Reject absurdly large raw strings (e.g. megabytes of whitespace) before stripping
+  const maxRawLen = Math.ceil(maxEncodedLen * 1.15) + 4096;
+  if (base64.length > maxRawLen) {
+    const mb = (maxBytes / (1024 * 1024)).toFixed(0);
+    return { ok: false, safeName: '', buf: null, error: `缓存文件体积超过上限（最大 ${mb} MB）。` };
+  }
   const compact = base64.replace(/\s+/g, '');
-  const maxEncodedLen = Math.ceil(maxBytes / 3) * 4 + 4;
   if (compact.length > maxEncodedLen) {
     const mb = (maxBytes / (1024 * 1024)).toFixed(0);
     return { ok: false, safeName: '', buf: null, error: `缓存文件体积超过上限（最大 ${mb} MB）。` };
+  }
+  if (compact.length === 0) {
+    if (!ALLOW_EMPTY_EXTS.has(nameCheck.ext)) {
+      return { ok: false, safeName: '', buf: null, error: '文件内容为空或无效 Base64 载荷。' };
+    }
+    return { ok: true, safeName: nameCheck.safeName, buf: Buffer.alloc(0), error: '' };
+  }
+  if (compact.length % 4 !== 0 || !STRICT_BASE64_RE.test(compact)) {
+    return { ok: false, safeName: '', buf: null, error: '无效的 Base64 文件内容编码。' };
   }
   const buf = Buffer.from(compact, 'base64');
   if (buf.length > maxBytes) {

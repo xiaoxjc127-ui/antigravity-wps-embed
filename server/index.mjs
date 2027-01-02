@@ -491,18 +491,46 @@ class PyWinWorker {
     this.pending = new Map();
     this.stopping = false;
     this.pySpec = null;
+    this.stderrTail = '';
+  }
+
+  _settleAllPending(errorMsg) {
+    for (const [, cb] of this.pending.entries()) {
+      clearTimeout(cb.timer);
+      cb.resolve({ ok: false, error: errorMsg });
+    }
+    this.pending.clear();
+  }
+
+  _cleanupChild(child, errorMsg) {
+    if (this.proc === child) {
+      try { this.rl?.close(); } catch { /* ignore */ }
+      this.proc = null;
+      this.rl = null;
+      this._settleAllPending(errorMsg);
+    }
   }
 
   _ensureStarted() {
-    if (this.proc && !this.proc.killed && this.proc.exitCode === null) return;
+    if (this.proc && !this.proc.killed && this.proc.exitCode === null) return { ok: true };
     fs.mkdirSync(DATA_DIR, { recursive: true });
     if (!this.pySpec) this.pySpec = resolvePythonCommand();
-    this.proc = spawn(this.pySpec.cmd, [...this.pySpec.prefixArgs, PY_WORKER, `--prefs=${PREFS_PATH}`], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    this.rl = readline.createInterface({ input: this.proc.stdout });
-    this.rl.on('line', (line) => {
+    this.stderrTail = '';
+    let child;
+    try {
+      child = spawn(this.pySpec.cmd, [...this.pySpec.prefixArgs, PY_WORKER, `--prefs=${PREFS_PATH}`], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (err) {
+      return { ok: false, error: `无法启动 Python Win32 worker (${this.pySpec.cmd}): ${err?.message || err}` };
+    }
+    this.proc = child;
+    const rl = readline.createInterface({ input: child.stdout });
+    this.rl = rl;
+
+    rl.on('line', (line) => {
+      if (this.proc !== child) return;
       const trimmed = line.trim();
       if (!trimmed) return;
       try {
@@ -517,22 +545,38 @@ class PyWinWorker {
         // Ignore stray non-JSON stdout
       }
     });
-    this.proc.on('exit', () => {
-      for (const [, cb] of this.pending.entries()) {
-        clearTimeout(cb.timer);
-        cb.resolve({ ok: false, error: 'Python Win32 worker exited unexpectedly.' });
-      }
-      this.pending.clear();
-      this.proc = null;
-      this.rl = null;
+
+    child.stderr?.on('data', (chunk) => {
+      this.stderrTail = (this.stderrTail + String(chunk)).slice(-2048);
     });
+    child.stderr?.on('error', () => { /* ignore stderr pipe errors */ });
+    child.stdout?.on('error', () => { /* ignore stdout pipe errors */ });
+    child.stdin?.on('error', (err) => {
+      this._cleanupChild(child, `Python Win32 worker 管道错误: ${err?.message || err}`);
+    });
+    child.on('error', (err) => {
+      this._cleanupChild(child, `Python Win32 worker 启动失败 (${this.pySpec.cmd}): ${err?.message || err}`);
+    });
+    child.on('exit', (code, sig) => {
+      const detail = this.stderrTail.trim();
+      const suffix = detail ? ` (${detail.split(/\r?\n/).slice(-2).join(' | ')})` : '';
+      this._cleanupChild(
+        child,
+        `Python Win32 worker exited unexpectedly (code=${code ?? 'null'}, signal=${sig ?? 'none'})${suffix}`
+      );
+    });
+    return { ok: true };
   }
 
   call(action, params = {}, timeoutMs = 25000) {
     if (process.platform !== 'win32') {
       return Promise.resolve({ ok: false, error: 'WPS / Office 窗口吸附仅支持 Windows 系统。' });
     }
-    this._ensureStarted();
+    const started = this._ensureStarted();
+    if (!started.ok || !this.proc || !this.proc.stdin || this.proc.stdin.destroyed) {
+      return Promise.resolve({ ok: false, error: started.error || 'Python Win32 worker 不可用。' });
+    }
+    const child = this.proc;
     const id = this.nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -541,7 +585,16 @@ class PyWinWorker {
       }, timeoutMs);
       this.pending.set(id, { resolve, timer });
       try {
-        this.proc.stdin.write(JSON.stringify({ id, action, params }) + '\n');
+        child.stdin.write(JSON.stringify({ id, action, params }) + '\n', (err) => {
+          if (err) {
+            const cb = this.pending.get(id);
+            if (cb) {
+              this.pending.delete(id);
+              clearTimeout(cb.timer);
+              cb.resolve({ ok: false, error: `写入 worker 失败: ${err?.message || err}` });
+            }
+          }
+        });
       } catch (err) {
         this.pending.delete(id);
         clearTimeout(timer);
@@ -804,6 +857,7 @@ registerAppTool(
     _meta: { ui: { visibility: ['app'] } },
   },
   async ({ fileName, base64 }) => {
+    let subDir = '';
     try {
       const checked = validateIngestPayload(fileName, base64);
       if (!checked.ok) {
@@ -813,19 +867,25 @@ registerAppTool(
         };
       }
       await ensureDataDir();
-      const outPath = path.join(INGEST_DIR, checked.safeName);
-      if (!isPathInsideRoot(outPath, INGEST_DIR)) {
+      // Create an exclusive per-ingest subdirectory + 'wx' write so same-name attachments never overwrite prior cached edits
+      subDir = await fsp.mkdtemp(path.join(INGEST_DIR, 'doc-'));
+      const outPath = path.join(subDir, checked.safeName);
+      if (!isPathInsideRoot(subDir, INGEST_DIR) || !isPathInsideRoot(outPath, subDir)) {
+        await fsp.rm(subDir, { recursive: true, force: true }).catch(() => {});
         return {
           content: [{ type: 'text', text: 'Invalid cache target path' }],
           structuredContent: { ok: false, error: '非法缓存路径。' },
         };
       }
-      await fsp.writeFile(outPath, checked.buf);
+      await fsp.writeFile(outPath, checked.buf, { flag: 'wx' });
       return {
         content: [{ type: 'text', text: outPath }],
         structuredContent: { ok: true, filePath: outPath, isCachedCopy: true },
       };
     } catch (err) {
+      if (subDir) {
+        await fsp.rm(subDir, { recursive: true, force: true }).catch(() => {});
+      }
       return {
         content: [{ type: 'text', text: err.message }],
         structuredContent: { ok: false, error: err.message },
@@ -937,7 +997,7 @@ registerAppTool(
   },
   async (params) => {
     const res = await worker.call('margins', params, 5000);
-    return { content: [{ type: 'text', text: 'ok' }], structuredContent: res };
+    return { content: [{ type: 'text', text: res.ok ? 'ok' : (res.error || 'failed') }], structuredContent: res };
   }
 );
 
@@ -957,7 +1017,7 @@ registerAppTool(
   },
   async (params) => {
     const res = await worker.call('prefs', params, 5000);
-    return { content: [{ type: 'text', text: 'ok' }], structuredContent: res };
+    return { content: [{ type: 'text', text: res.ok ? 'ok' : (res.error || 'failed') }], structuredContent: res };
   }
 );
 

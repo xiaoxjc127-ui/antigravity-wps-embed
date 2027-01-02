@@ -21,7 +21,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const SERVER_PATH = path.join(ROOT, 'dist', 'server.mjs');
-const DATA_DIR = process.argv[2] || path.join(os.tmpdir(), 'wps-embed-selftest');
 
 function runJsPureUnitTests() {
   // 1. Extension whitelist (23 supported formats)
@@ -58,7 +57,7 @@ function runJsPureUnitTests() {
   while ((m = WIN_PATH_RE.exec(sampleText)) !== null) matches.push(m[1]);
   assert.deepEqual(matches, ['C:\\work\\季度报告 2027.docx', 'D:/docs/plan.pdf']);
 
-  // 4. Ingest filename sanitization & payload cap
+  // 4. Ingest filename sanitization & strict Base64 + size cap (P1-01)
   assert.deepEqual(sanitizeIngestFileName('report.docx').safeName, 'report.docx');
   assert.deepEqual(sanitizeIngestFileName('..\\..\\escape.pdf').safeName, 'escape.pdf');
   assert.deepEqual(sanitizeIngestFileName('CON.docx').safeName, '_CON.docx');
@@ -73,9 +72,17 @@ function runJsPureUnitTests() {
   const validPayload = validateIngestPayload('demo.pdf', Buffer.from('%PDF-1.4\n').toString('base64'), 1024);
   assert.equal(validPayload.ok, true);
   assert.equal(validPayload.safeName, 'demo.pdf');
+  assert.equal(validateIngestPayload('empty.csv', '', 1024).ok, true);
+  assert.equal(validateIngestPayload('empty.pdf', '', 1024).ok, false);
+  assert.equal(validateIngestPayload('demo.pdf', '!!!!', 1024).ok, false);
+  assert.equal(validateIngestPayload('demo.pdf', 'Y!Q==', 1024).ok, false);
+  assert.equal(validateIngestPayload('demo.pdf', 'YQ==AA', 1024).ok, false);
+  assert.equal(validateIngestPayload('demo.pdf', 'YQ=', 1024).ok, false);
+  assert.equal(validateIngestPayload('demo.pdf', 'YR==', 1024).ok, false);
+  assert.equal(validateIngestPayload('demo.pdf', '   ', 1024).ok, false);
   const hugePayload = validateIngestPayload('demo.pdf', Buffer.alloc(64, 0x41).toString('base64'), 16);
   assert.equal(hugePayload.ok, false);
-  console.log('✓ pure JS unit tests (whitelist / traversal / URI / ingest sanitizer)');
+  console.log('✓ pure JS unit tests (whitelist / traversal / URI / strict Base64 / ingest sanitizer)');
 }
 
 function resolvePythonBin() {
@@ -87,12 +94,14 @@ function resolvePythonBin() {
   return { cmd: 'python', args: [] };
 }
 
-function runPythonPureUnitTests() {
+function runPythonPureUnitTests(runTmpDir) {
   if (process.platform !== 'win32') {
     console.log('✓ pure Python unit tests (skipped on non-Windows)');
     return;
   }
   const py = resolvePythonBin();
+  const blockedPrefsDir = path.join(runTmpDir, 'prefs-as-dir');
+  fs.mkdirSync(blockedPrefsDir, { recursive: true });
   const pyCode = `
 import sys, os
 sys.path.insert(0, os.path.join(${JSON.stringify(ROOT)}, "server"))
@@ -116,21 +125,30 @@ assert we.resolve_suite_order(".docx", "office", True, True, True) == (["office"
 assert we.resolve_suite_order(".docx", "wps", True, True, True) == (["wps", "office"], "")
 assert we.resolve_suite_order(".exe", "wps", True, True, True)[0] == []
 
-# 3. Strict title matching (exact filename + bounded stem + short-stem protection)
+# 3. Strict title matching (exact filename + clean document segment + CJK 2-char + P1-03 edge cases)
 true_cases = [
     ("report.docx - WPS Office", "report.docx"),
     ("[只读] report.docx (兼容模式) - Word", "report.docx"),
     ("WPS Office - report.docx", "report.docx"),
+    ("*report.docx - WPS Office", "report.docx"),
     ("report - Word", "report.docx"),
     ("report (兼容模式) - Word", "report.docx"),
     ("[只读] report - WPS Office", "report.docx"),
     ("1.xlsx - Excel", "1.xlsx"),
     ("a.docx - Word", "a.docx"),
+    ("【部门】预算表 - Excel", "【部门】预算表.xlsx"),
+    ("预算 - Excel", "预算.xlsx"),
+    ("计划（定稿） - Word", "计划（定稿）.docx"),
+    ("A+B.[终稿]（一）.docx - Word", "A+B.[终稿]（一）.docx"),
 ]
 for title, fname in true_cases:
     assert we.title_matches_document(title, fname) is True, f"expected True for ({title!r}, {fname!r})"
 
 false_cases = [
+    ("Annual report.docx - Word", "report.docx"),
+    ("report（修订）.docx - Word", "report.docx"),
+    ("report - old.docx - Word", "report.docx"),
+    ("【部门】预算表 - Excel", "预算表.xlsx"),
     ("annual_report_2024.docx - Word", "report.docx"),
     ("my-report.docx - Word", "report.docx"),
     ("report_v2.docx - WPS Office", "report.docx"),
@@ -143,12 +161,23 @@ false_cases = [
     ("2027-1.xlsx - Excel", "1.xlsx"),
     ("1 - Excel", "1.xlsx"),
     ("a - Word", "a.docx"),
+    ("ab - Word", "ab.docx"),
     ("alpha.docx - Word", "a.docx"),
 ]
 for title, fname in false_cases:
     assert we.title_matches_document(title, fname) is False, f"expected False for ({title!r}, {fname!r})"
 
-# 4. Host title normalization & registry template command builder
+# 4. Atomic prefs save failure must NOT return ok=True (P1-12)
+ctrl = we.DockController(prefs_path=${JSON.stringify(blockedPrefsDir)})
+try:
+    res = ctrl.set_prefs(on_host_exit="restore")
+    assert res.get("ok") is False, f"expected ok=False when prefs_path is unwritable dir, got {res}"
+    assert res.get("persisted") is False
+    assert ctrl.on_host_exit == "close", "in-memory pref should roll back on disk failure"
+finally:
+    ctrl.shutdown()
+
+# 5. Host title normalization & registry template command builder
 assert we.normalize_host_title("(2) • My Project - Antigravity") == "• My Project - Antigravity"
 assert we.normalize_host_title("• My Project - Antigravity") == "My Project - Antigravity"
 exe = sys.executable
@@ -164,12 +193,41 @@ print("PYTHON_PURE_TESTS_OK")
   if (r.status !== 0 || !(r.stdout || '').includes('PYTHON_PURE_TESTS_OK')) {
     throw new Error(`Python pure unit tests failed:\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
   }
-  console.log('✓ pure Python unit tests (23-ext whitelist / suite routing / strict title match / template)');
+  console.log('✓ pure Python unit tests (23-ext whitelist / routing / strict P1-03 title match / P1-12 prefs write check)');
 }
 
-async function runMcpIntegrationTests() {
-  const proc = spawn('node', [SERVER_PATH, `--data-dir=${DATA_DIR}`], {
+function runInstallScriptTests(runTmpDir) {
+  if (process.platform !== 'win32') {
+    console.log('✓ install.ps1 tests (skipped on non-Windows)');
+    return;
+  }
+  const installPs1 = path.join(ROOT, 'install.ps1');
+
+  // 1. In-place install MUST fail cleanly without deleting plugin.json (P1-17)
+  const inPlace = spawnSync('powershell', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-TargetDir', ROOT,
+  ], { encoding: 'utf-8', windowsHide: true, timeout: 15000 });
+  assert.notEqual(inPlace.status, 0, 'In-place install must fail');
+  assert.equal(fs.existsSync(path.join(ROOT, 'plugin.json')), true, 'plugin.json must remain intact after in-place guard');
+
+  // 2. Clean install + repeated overwrite install into bracketed path (P1-14)
+  const targetDir = path.join(runTmpDir, 'target[v1.6.1]');
+  for (let pass = 1; pass <= 2; pass++) {
+    const r = spawnSync('powershell', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-TargetDir', targetDir,
+    ], { encoding: 'utf-8', windowsHide: true, timeout: 20000 });
+    assert.equal(r.status, 0, `install.ps1 pass ${pass} failed: ${r.stdout}\n${r.stderr}`);
+  }
+  for (const rel of ['plugin.json', 'mcp_config.json', 'dist/server.mjs', 'dist/app.html', 'server/win_embed.py', 'server/helpers.mjs']) {
+    assert.equal(fs.existsSync(path.join(targetDir, rel)), true, `Missing installed file: ${rel}`);
+  }
+  console.log('✓ install.ps1 tests (P1-17 in-place guard + P1-14 bracket-safe overwrite install)');
+}
+
+function createMcpClient(dataDir, extraEnv = {}) {
+  const proc = spawn('node', [SERVER_PATH, `--data-dir=${dataDir}`], {
     stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, ...extraEnv },
   });
 
   let stderrBuf = '';
@@ -208,19 +266,34 @@ async function runMcpIntegrationTests() {
     });
   }
 
-  const tmpTxt = path.join(os.tmpdir(), 'wps-embed-selftest-disallowed.txt');
+  async function close() {
+    proc.stdin.end();
+    await new Promise((r) => {
+      if (proc.exitCode !== null) { r(); return; }
+      proc.once('exit', r);
+    });
+  }
+
+  return { proc, rpc, close };
+}
+
+async function runMcpIntegrationTests(runTmpDir) {
+  const dataDir = path.join(runTmpDir, 'data');
+  const tmpTxt = path.join(runTmpDir, 'disallowed.txt');
   fs.writeFileSync(tmpTxt, 'not an office file', 'utf-8');
 
+  const client = createMcpClient(dataDir);
   try {
-    const init = await rpc('initialize', {
+    const init = await client.rpc('initialize', {
       protocolVersion: '2025-03-26',
       capabilities: {},
       clientInfo: { name: 'self-test', version: '1.6.1' },
     });
     if (!init.result?.serverInfo) throw new Error('initialize failed');
+    assert.equal(init.result.serverInfo.version, '1.6.1');
     console.log('✓ initialize:', init.result.serverInfo.name, init.result.serverInfo.version);
 
-    const tools = await rpc('tools/list');
+    const tools = await client.rpc('tools/list');
     const toolList = tools.result?.tools || [];
     const names = toolList.map((t) => t.name);
     console.log('✓ tools/list:', names.join(', '));
@@ -230,28 +303,22 @@ async function runMcpIntegrationTests() {
 
     const viewTool = toolList.find((t) => t.name === 'view_office_file');
     const exts = viewTool?._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.extensions || [];
-    assert.equal(exts.length, 23, `Expected 23 extensions, got ${exts.length}`);
-    for (const mustHave of ['.docx', '.xlsx', '.pptx', '.pdf', '.ofd', '.csv', '.wps', '.et', '.dps']) {
-      if (!exts.includes(mustHave)) throw new Error(`Missing extension in type:file entrypoint: ${mustHave}`);
-    }
-    for (const mustNotHave of ['.md', '.txt', '.json', '.py', '.png', '.svg']) {
-      if (exts.includes(mustNotHave)) throw new Error(`Native extension should NOT be claimed: ${mustNotHave}`);
-    }
-    console.log(`✓ file entrypoint extensions (${exts.length}):`, exts.join(' '));
+    assert.deepEqual([...exts].sort(), [...WPS_EXTS].sort(), 'MCP entrypoint extensions must match WPS_EXTS exactly');
+    console.log(`✓ file entrypoint extensions (${exts.length}): exact parity verified`);
 
-    const resRead = await rpc('resources/read', { uri: 'ui://wps-embed/app.html' });
+    const resRead = await client.rpc('resources/read', { uri: 'ui://wps-embed/app.html' });
     const content = resRead.result?.contents?.[0];
     if (!content?.text || !content.text.includes('dir-details')) throw new Error('Invalid app.html content');
     console.log(`✓ resources/read: ${content.mimeType} (${(Buffer.byteLength(content.text) / 1024).toFixed(1)} KiB)`);
 
     // Environment-independent probe check: do NOT fail on Office-only or headless machines without WPS
-    const probeRes = await rpc('tools/call', { name: 'probe_wps_embed', arguments: {} });
+    const probeRes = await client.rpc('tools/call', { name: 'probe_wps_embed', arguments: {} });
     const sc = probeRes.result?.structuredContent;
     if (!sc?.ok || !Array.isArray(sc.supportedExtensions) || sc.supportedExtensions.length !== 23) {
       throw new Error(`probe failed: ${JSON.stringify(probeRes)}`);
     }
     if (sc.wps) {
-      if (!sc.wps.pdf && !sc.wps.word && !sc.wps.ksolaunch) {
+      if (!sc.wps.pdf && !sc.wps.word && !sc.wps.excel && !sc.wps.ppt && !sc.wps.ksolaunch) {
         throw new Error(`wps object present but missing binaries: ${JSON.stringify(sc.wps)}`);
       }
     }
@@ -269,100 +336,134 @@ async function runMcpIntegrationTests() {
     });
 
     // Traversal check in app_locate_file
-    const locTrav = await rpc('tools/call', {
+    const locTrav = await client.rpc('tools/call', {
       name: 'app_locate_file',
       arguments: { fileName: '..\\..\\..\\Windows\\win.ini' },
     });
-    if (locTrav.result?.structuredContent?.ok || locTrav.result?.structuredContent?.filePath) {
-      throw new Error(`Path traversal was not blocked: ${JSON.stringify(locTrav.result?.structuredContent)}`);
-    }
+    assert.equal(locTrav.result?.structuredContent?.ok, false);
+    assert.equal(locTrav.result?.structuredContent?.filePath, '');
     console.log('✓ app_locate_file: path traversal & disallowed extension blocked');
 
     // Extension whitelist in app_attach_file & open_wps
-    const attachBad = await rpc('tools/call', {
+    const attachBad = await client.rpc('tools/call', {
       name: 'app_attach_file',
       arguments: { filePath: tmpTxt },
     });
-    if (attachBad.result?.structuredContent?.ok !== false) {
-      throw new Error(`app_attach_file failed to reject .txt: ${JSON.stringify(attachBad.result?.structuredContent)}`);
-    }
-    const openBad = await rpc('tools/call', {
+    assert.equal(attachBad.result?.structuredContent?.ok, false);
+    const openBad = await client.rpc('tools/call', {
       name: 'open_wps',
       arguments: { filePath: tmpTxt },
     });
-    if (openBad.result?.structuredContent?.mode !== 'browse' || openBad.result?.structuredContent?.filePath) {
-      throw new Error(`open_wps failed to reject .txt: ${JSON.stringify(openBad.result?.structuredContent)}`);
-    }
+    assert.equal(openBad.result?.structuredContent?.mode, 'browse');
+    assert.equal(openBad.result?.structuredContent?.filePath, '');
     console.log('✓ app_attach_file & open_wps: unsupported extension (.txt) rejected');
 
-    // Test direct file_entrypoint with opaque URI + app_ingest_blob safety
-    const viewRes = await rpc('tools/call', {
+    // Test direct file_entrypoint with opaque URI
+    const viewRes = await client.rpc('tools/call', {
       name: 'view_office_file',
       arguments: { file: { name: 'demo.pdf', resourceUri: 'antigravity-file://opaque-test' } },
     });
-    if (viewRes.result?.structuredContent?.mode !== 'file_entrypoint') {
-      throw new Error('view_office_file did not return file_entrypoint mode');
-    }
+    assert.equal(viewRes.result?.structuredContent?.mode, 'file_entrypoint');
     console.log('✓ view_office_file (opaque URI): mode=file_entrypoint');
 
-    const ingestRes = await rpc('tools/call', {
+    // P0-01 + P1-01: Exclusive ingest subdirs prevent same-name overwrite + strict Base64 rejection
+    const ingest1 = await client.rpc('tools/call', {
       name: 'app_ingest_blob',
-      arguments: { fileName: 'demo.pdf', base64: Buffer.from('%PDF-1.4\n').toString('base64') },
+      arguments: { fileName: '预算.xlsx', base64: Buffer.from('v1-content').toString('base64') },
     });
-    const ingestedPath = ingestRes.result?.structuredContent?.filePath;
-    if (!ingestedPath || !fs.existsSync(ingestedPath) || !ingestRes.result?.structuredContent?.isCachedCopy) {
-      throw new Error('app_ingest_blob failed or missing isCachedCopy flag');
-    }
+    const path1 = ingest1.result?.structuredContent?.filePath;
+    assert.equal(ingest1.result?.structuredContent?.ok, true);
+    assert.equal(ingest1.result?.structuredContent?.isCachedCopy, true);
+    assert.equal(fs.existsSync(path1), true);
+    // Simulate user editing and pressing Ctrl+S on cached copy #1
+    fs.writeFileSync(path1, 'user-saved-edit-v1', 'utf-8');
 
-    const ingestReserved = await rpc('tools/call', {
+    const ingest2 = await client.rpc('tools/call', {
+      name: 'app_ingest_blob',
+      arguments: { fileName: '预算.xlsx', base64: Buffer.from('v2-content').toString('base64') },
+    });
+    const path2 = ingest2.result?.structuredContent?.filePath;
+    assert.equal(ingest2.result?.structuredContent?.ok, true);
+    assert.notEqual(path1, path2, 'Same-name ingest must allocate a distinct path');
+    assert.equal(fs.readFileSync(path1, 'utf-8'), 'user-saved-edit-v1', 'First saved cached copy must NOT be overwritten');
+
+    const ingestReserved = await client.rpc('tools/call', {
       name: 'app_ingest_blob',
       arguments: { fileName: 'CON.docx', base64: Buffer.from('PK\x03\x04').toString('base64') },
     });
     const reservedPath = ingestReserved.result?.structuredContent?.filePath || '';
-    if (!ingestReserved.result?.structuredContent?.ok || path.basename(reservedPath) !== '_CON.docx') {
-      throw new Error(`Reserved device name not sanitized: ${JSON.stringify(ingestReserved.result?.structuredContent)}`);
-    }
+    assert.equal(ingestReserved.result?.structuredContent?.ok, true);
+    assert.equal(path.basename(reservedPath), '_CON.docx');
 
-    const ingestDisallowed = await rpc('tools/call', {
+    const ingestInvalidB64 = await client.rpc('tools/call', {
+      name: 'app_ingest_blob',
+      arguments: { fileName: 'demo.pdf', base64: 'Y!Q==' },
+    });
+    assert.equal(ingestInvalidB64.result?.structuredContent?.ok, false);
+
+    const ingestDisallowed = await client.rpc('tools/call', {
       name: 'app_ingest_blob',
       arguments: { fileName: 'payload.exe', base64: Buffer.from('MZ').toString('base64') },
     });
-    if (ingestDisallowed.result?.structuredContent?.ok !== false) {
-      throw new Error(`Disallowed ingest extension (.exe) was not rejected`);
-    }
-    console.log('✓ app_ingest_blob: valid PDF cached, reserved CON.docx -> _CON.docx, .exe rejected');
+    assert.equal(ingestDisallowed.result?.structuredContent?.ok, false);
+    console.log('✓ app_ingest_blob: P0-01 no-overwrite verified, P1-01 bad Base64 rejected, CON.docx -> _CON.docx, .exe rejected');
 
-    const prefsRes = await rpc('tools/call', {
+    // P1-12: Verify prefs actually persist to prefs.json on disk
+    const prefsRes = await client.rpc('tools/call', {
       name: 'app_set_prefs',
       arguments: { onHostExit: 'restore', preferredSuite: 'office', onboardingDone: true, pdfPreferWps: false },
     });
+    assert.equal(prefsRes.result?.structuredContent?.ok, true);
+    assert.equal(prefsRes.result?.structuredContent?.persisted, true);
     const st1 = prefsRes.result?.structuredContent?.status;
-    if (st1?.onHostExit !== 'restore' || st1?.preferredSuite !== 'office' || st1?.onboardingDone !== true || st1?.pdfPreferWps !== false) {
-      throw new Error(`app_set_prefs failed: ${JSON.stringify(st1)}`);
-    }
-    const prefsRes2 = await rpc('tools/call', {
-      name: 'app_set_prefs',
-      arguments: { onHostExit: 'close', preferredSuite: 'wps', onboardingDone: true, pdfPreferWps: true },
-    });
-    const st2 = prefsRes2.result?.structuredContent?.status;
-    if (st2?.onHostExit !== 'close' || st2?.preferredSuite !== 'wps' || st2?.pdfPreferWps !== true) {
-      throw new Error(`app_set_prefs restore failed: ${JSON.stringify(st2)}`);
-    }
-    console.log('✓ app_set_prefs: onHostExit / preferredSuite / onboardingDone / pdfPreferWps persisted');
-
-    proc.stdin.end();
-    await new Promise((r) => proc.once('exit', r));
+    assert.equal(st1?.onHostExit, 'restore');
+    assert.equal(st1?.preferredSuite, 'office');
+    assert.equal(st1?.onboardingDone, true);
+    assert.equal(st1?.pdfPreferWps, false);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'prefs.json'), 'utf-8'));
+    assert.equal(onDisk.onHostExit, 'restore');
+    assert.equal(onDisk.preferredSuite, 'office');
+    assert.equal(onDisk.pdfPreferWps, false);
+    console.log('✓ app_set_prefs: atomic persistence verified on disk (prefs.json)');
   } finally {
-    try { fs.unlinkSync(tmpTxt); } catch { /* ignore */ }
-    if (proc.exitCode === null) proc.kill();
+    await client.close();
+  }
+
+  // P1-13: Missing/broken Python interpreter must NOT crash MCP server
+  const badPyClient = createMcpClient(path.join(runTmpDir, 'data-badpy'), {
+    WPS_EMBED_PYTHON: path.join(runTmpDir, 'nonexistent-python-binary.exe'),
+  });
+  try {
+    const init2 = await badPyClient.rpc('initialize', {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'self-test-badpy', version: '1.6.1' },
+    });
+    assert.ok(init2.result?.serverInfo);
+    const probeFail = await badPyClient.rpc('tools/call', { name: 'probe_wps_embed', arguments: {} });
+    assert.equal(probeFail.result?.structuredContent?.ok, false);
+    // Server must still respond normally after child spawn error!
+    const toolsAfter = await badPyClient.rpc('tools/list');
+    assert.ok((toolsAfter.result?.tools || []).length > 0);
+    console.log('✓ PyWinWorker P1-13 resilience: spawn error returns ok=false without crashing MCP server');
+  } finally {
+    await badPyClient.close();
   }
 }
 
 async function run() {
-  runJsPureUnitTests();
-  runPythonPureUnitTests();
-  await runMcpIntegrationTests();
-  console.log('ALL SELF-TESTS PASSED');
+  const baseTmp = process.argv[2] ? path.resolve(process.argv[2]) : os.tmpdir();
+  fs.mkdirSync(baseTmp, { recursive: true });
+  const runTmpDir = fs.mkdtempSync(path.join(baseTmp, 'wps-embed-selftest-'));
+  try {
+    runJsPureUnitTests();
+    runPythonPureUnitTests(runTmpDir);
+    runInstallScriptTests(runTmpDir);
+    await runMcpIntegrationTests(runTmpDir);
+    console.log('ALL SELF-TESTS PASSED');
+  } finally {
+    try { fs.rmSync(runTmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
 }
 
 run().catch((err) => {

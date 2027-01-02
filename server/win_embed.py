@@ -26,6 +26,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import winreg
@@ -810,7 +811,49 @@ def normalize_host_title(title):
     return re.sub(r"\s+", " ", s).strip()
 
 
-_TITLE_PREFIX_RE = re.compile(r"^(?:(?:\[[^\]]+\]|【[^】]+】|\(\d+\)|[\*•●◦])\s*)+")
+_KNOWN_SUITES = (
+    r"wps\s*office|wps\s*文字|wps\s*表格|wps\s*演示|wps\s*pdf|wps\s*writer|wps\s*spreadsheets|wps\s*presentation"
+    r"|kingsoft\s*writer|kingsoft\s*spreadsheets|kingsoft\s*presentation"
+    r"|microsoft\s*word|microsoft\s*excel|microsoft\s*powerpoint|microsoft\s*365"
+    r"|word|excel|powerpoint"
+)
+_SUITE_SUFFIX_RE = re.compile(rf"\s+[-—–]\s+(?:{_KNOWN_SUITES})$", re.IGNORECASE)
+_SUITE_PREFIX_RE = re.compile(rf"^(?:{_KNOWN_SUITES})\s+[-—–]\s+", re.IGNORECASE)
+_KNOWN_STATUS_WORDS = (
+    r"只读|受保护的视图|兼容模式|已保存|自动保存|已共享|保护视图|组"
+    r"|read-?only|protected\s+view|compatibility\s+mode|saved|autosaved|shared|group"
+)
+_LEADING_STATUS_RE = re.compile(
+    rf"^(?:[\*•●◦]\s*|(?:[\[\(（【](?:{_KNOWN_STATUS_WORDS})[\]\)）】]\s*))+",
+    re.IGNORECASE,
+)
+_TRAILING_STATUS_RE = re.compile(
+    rf"(?:\s+[-—–]\s+(?:{_KNOWN_STATUS_WORDS})|\s*[\[\(（【](?:{_KNOWN_STATUS_WORDS})[\]\)）】])+$",
+    re.IGNORECASE,
+)
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff]")
+_WIN_ABS_DOC_RE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)
+
+
+def _extract_document_segment(title):
+    """Extract the clean document title segment by stripping ONLY recognized suite names and status tags."""
+    s = str(title or "").strip()
+    if not s:
+        return "", ""
+    s = _SUITE_PREFIX_RE.sub("", s).strip()
+    while True:
+        nxt = _SUITE_SUFFIX_RE.sub("", s).strip()
+        if nxt == s:
+            break
+        s = nxt
+    while True:
+        nxt = _TRAILING_STATUS_RE.sub("", s).strip()
+        if nxt == s:
+            break
+        s = nxt
+    raw_doc = s
+    clean_doc = _LEADING_STATUS_RE.sub("", s).strip()
+    return raw_doc, clean_doc
 
 
 def is_supported_ext(file_path):
@@ -838,32 +881,50 @@ def resolve_suite_order(ext, eff_prefer, has_wps, has_office, pdf_prefer_wps=Tru
 def title_matches_document(title, file_name, allow_stem_fallback=True):
     """
     Strictly check whether a WPS/Office window title represents `file_name`.
-    - Exact filename (with extension) must match on clean token boundaries (rejects my_report.docx, report.docx.bak).
-    - Stem-only fallback (for Office/Explorer hiding extensions) is disabled for short stems (<3 chars)
-      and requires the stem to anchor at the start of the document title followed by a clean suite/status separator.
+    - Strips ONLY recognized suite suffixes/prefixes and status markers (preserving user brackets like '【部门】').
+    - Exact filename (with extension) must equal the extracted document segment (rejects 'Annual report.docx').
+    - Stem-only fallback requires exact segment equality, refuses when a different extension is explicitly shown,
+      and blocks very short stems (<3 ASCII chars, while allowing >=2-char CJK stems such as '预算.xlsx').
     """
     if not title or not file_name:
         return False
-    title_l = str(title).strip().lower()
     fname_l = os.path.basename(str(file_name)).strip().lower()
-    if not title_l or not fname_l:
+    if not fname_l:
         return False
 
-    # 1. Exact filename with extension on clean boundaries
-    exact_pat = r"(?:^|[\s\[\(（【「/\\])" + re.escape(fname_l) + r"(?=$|[\s\]\)）】」\(\[（【])"
-    if re.search(exact_pat, title_l):
+    raw_doc, clean_doc = _extract_document_segment(title)
+    if not clean_doc and not raw_doc:
+        return False
+
+    candidates = []
+    for seg in (raw_doc.lower(), clean_doc.lower()):
+        if not seg:
+            continue
+        candidates.append(seg)
+        if _WIN_ABS_DOC_RE.match(seg):
+            candidates.append(os.path.basename(seg))
+
+    # 1. Exact filename match (with extension)
+    if fname_l in candidates:
         return True
 
     if not allow_stem_fallback:
         return False
 
-    # 2. Stem-only fallback: disabled for short stems (< 3 chars) to prevent '1.xlsx'/'a.docx' hijacking
+    # 2. Stem-only fallback when Explorer/Office hides known extensions
     stem_l = os.path.splitext(fname_l)[0].strip()
-    if len(stem_l) < 3:
+    if not stem_l:
         return False
-    stripped_title = _TITLE_PREFIX_RE.sub("", title_l).strip()
-    stem_pat = r"^" + re.escape(stem_l) + r"(?:$|\s+[-—–]|\s*[\(\[（【])"
-    return bool(re.match(stem_pat, stripped_title))
+    # Allow >=3 chars generally, or >=2 chars when containing CJK characters (e.g. '预算.xlsx')
+    if len(stem_l) < 2 or (len(stem_l) < 3 and not _CJK_CHAR_RE.search(stem_l)):
+        return False
+
+    # Never fall back to stem if the document segment explicitly displays a different file extension
+    seg_ext = os.path.splitext(clean_doc.lower())[1]
+    if seg_ext and re.match(r"^\.[a-z0-9]{2,6}$", seg_ext):
+        return False
+
+    return stem_l in candidates
 
 
 def _build_cmd_from_template(template, file_path):
@@ -1122,21 +1183,45 @@ class DockController:
 
     def _save_prefs(self):
         if not self.prefs_path:
-            return
+            return True, ""
+        tmp_path = ""
         try:
-            os.makedirs(os.path.dirname(self.prefs_path), exist_ok=True)
-            with open(self.prefs_path, "w", encoding="utf-8") as f:
-                json.dump({
-                    "marginRightCss": self.margin_right_css,
-                    "marginBottomCss": self.margin_bottom_css,
-                    "marginTopExtraCss": self.margin_top_extra_css,
-                    "onHostExit": self.on_host_exit,
-                    "preferredSuite": self.preferred_suite,
-                    "onboardingDone": self.onboarding_done,
-                    "pdfPreferWps": self.pdf_prefer_wps,
-                }, f, indent=2)
-        except Exception:
-            pass
+            parent = os.path.dirname(os.path.abspath(self.prefs_path))
+            os.makedirs(parent, exist_ok=True)
+            payload = json.dumps({
+                "marginRightCss": self.margin_right_css,
+                "marginBottomCss": self.margin_bottom_css,
+                "marginTopExtraCss": self.margin_top_extra_css,
+                "onHostExit": self.on_host_exit,
+                "preferredSuite": self.preferred_suite,
+                "onboardingDone": self.onboarding_done,
+                "pdfPreferWps": self.pdf_prefer_wps,
+            }, indent=2)
+            fd, tmp_path = tempfile.mkstemp(prefix=".prefs-", suffix=".tmp", dir=parent)
+            fobj = None
+            try:
+                fobj = os.fdopen(fd, "w", encoding="utf-8")
+                fobj.write(payload)
+                fobj.flush()
+                os.fsync(fobj.fileno())
+            finally:
+                if fobj is not None:
+                    fobj.close()
+                else:
+                    try:
+                        os.close(fd)
+                    except Exception:
+                        pass
+            os.replace(tmp_path, self.prefs_path)
+            tmp_path = ""
+            return True, ""
+        except Exception as exc:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
+            return False, str(exc)
 
     def _effective_preferred_suite(self, wps=None, office=None):
         if self.preferred_suite == "wps" and wps:
@@ -2165,19 +2250,29 @@ class DockController:
 
     def set_margins(self, right=None, bottom=None, top_extra=None):
         with self.lock:
+            prev = (self.margin_right_css, self.margin_bottom_css, self.margin_top_extra_css)
             if right is not None:
                 self.margin_right_css = max(-40.0, min(120.0, float(right)))
             if bottom is not None:
                 self.margin_bottom_css = max(-40.0, min(120.0, float(bottom)))
             if top_extra is not None:
                 self.margin_top_extra_css = max(-40.0, min(120.0, float(top_extra)))
-            self._save_prefs()
+            saved_ok, save_err = self._save_prefs()
+            if not saved_ok:
+                self.margin_right_css, self.margin_bottom_css, self.margin_top_extra_css = prev
+                return {
+                    "ok": False,
+                    "persisted": False,
+                    "error": f"边距偏好写入失败: {save_err}",
+                    "status": self.get_status(),
+                }
             if self.desired_visible and self.target_hwnd and user32.IsWindow(self.target_hwnd):
                 self._sync_position_locked(show=True)
-            return {"ok": True, "status": self.get_status()}
+            return {"ok": True, "persisted": True, "status": self.get_status()}
 
     def set_prefs(self, on_host_exit=None, preferred_suite=None, onboarding_done=None, pdf_prefer_wps=None):
         with self.lock:
+            prev = (self.on_host_exit, self.preferred_suite, self.onboarding_done, self.pdf_prefer_wps)
             if on_host_exit is not None:
                 mode = str(on_host_exit).strip().lower()
                 if mode in ("close", "restore"):
@@ -2190,8 +2285,16 @@ class DockController:
                 self.onboarding_done = bool(onboarding_done)
             if pdf_prefer_wps is not None:
                 self.pdf_prefer_wps = bool(pdf_prefer_wps)
-            self._save_prefs()
-            return {"ok": True, "status": self.get_status()}
+            saved_ok, save_err = self._save_prefs()
+            if not saved_ok:
+                self.on_host_exit, self.preferred_suite, self.onboarding_done, self.pdf_prefer_wps = prev
+                return {
+                    "ok": False,
+                    "persisted": False,
+                    "error": f"偏好写入失败: {save_err}",
+                    "status": self.get_status(),
+                }
+            return {"ok": True, "persisted": True, "status": self.get_status()}
 
     def set_visibility(self, visible):
         with self.lock:

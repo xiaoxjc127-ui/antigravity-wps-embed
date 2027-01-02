@@ -237,6 +237,7 @@ const state = {
   listing: null,
   quickDirs: [],
   lastEntrypointUri: '',
+  inFlightEntrypointUri: '',
   pendingEntrypointTimer: null,
   pendingAttachPath: '',
   pendingAutoMount: false,
@@ -699,14 +700,17 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
   if (!filePath || !filePath.trim()) return;
   const seq = ++state.attachSeq;
   const targetPath = filePath.trim();
-  state.filePath = targetPath;
-  state.fileName = targetPath.split(/[\\/]/).pop() || targetPath;
-  state.isCachedCopy = Boolean(isCachedCopy);
-  if (Array.isArray(ambiguousCandidates)) {
-    state.ambiguousCandidates = ambiguousCandidates;
-  } else if (!autoMount) {
-    state.ambiguousCandidates = [];
-  }
+  const targetName = targetPath.split(/[\\/]/).pop() || targetPath;
+  const nextAmbiguous = Array.isArray(ambiguousCandidates)
+    ? ambiguousCandidates
+    : (autoMount ? state.ambiguousCandidates : []);
+  const prevConfirmed = {
+    attached: state.attached,
+    filePath: state.filePath,
+    fileName: state.fileName,
+    isCachedCopy: state.isCachedCopy,
+    ambiguousCandidates: state.ambiguousCandidates,
+  };
 
   // If first-run onboarding is pending (both WPS & Office detected), let user pick suite first
   if (state.needsOnboarding && !state.attached) {
@@ -714,8 +718,8 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       type: 'file',
       filePath: targetPath,
       autoMount,
-      isCachedCopy: state.isCachedCopy,
-      ambiguousCandidates: state.ambiguousCandidates,
+      isCachedCopy: Boolean(isCachedCopy),
+      ambiguousCandidates: nextAmbiguous,
     };
     state.busy = false;
     render();
@@ -738,7 +742,7 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
   state.userHidden = false;
   state.pickerOpen = false;
   if (!autoMount) {
-    showBanner(t('openingWith', { suite: state.prefer === 'office' ? 'Office' : 'WPS', name: state.fileName }), 'info');
+    showBanner(t('openingWith', { suite: state.prefer === 'office' ? 'Office' : 'WPS', name: targetName }), 'info');
   }
   render();
 
@@ -767,6 +771,11 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       return;
     }
     if (data.detachedByUser) {
+      const committedPath = data.filePath || targetPath;
+      state.filePath = committedPath;
+      state.fileName = committedPath.split(/[\\/]/).pop() || targetName;
+      state.isCachedCopy = typeof data.isCachedCopy === 'boolean' ? data.isCachedCopy : Boolean(isCachedCopy);
+      state.ambiguousCandidates = nextAmbiguous;
       state.attached = false;
       state.visible = false;
       state.userHidden = false;
@@ -776,17 +785,33 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       return;
     }
     if (data.recent) state.recent = data.recent;
-    if (typeof data.isCachedCopy === 'boolean') state.isCachedCopy = data.isCachedCopy;
-    if (data.status) applyStatusFromServer(data.status);
     if (data.ok) {
+      const committedPath = data.filePath || targetPath;
+      state.filePath = committedPath;
+      state.fileName = committedPath.split(/[\\/]/).pop() || targetName;
+      state.isCachedCopy = typeof data.isCachedCopy === 'boolean' ? data.isCachedCopy : Boolean(isCachedCopy);
+      state.ambiguousCandidates = nextAmbiguous;
+      if (data.status) applyStatusFromServer(data.status);
       showBanner('', 'info');
       state.pickerOpen = false;
     } else {
+      // Preserve last confirmed document state on attach failure (do not mix old HWND with failed path/cache flag)
+      state.filePath = prevConfirmed.filePath;
+      state.fileName = prevConfirmed.fileName;
+      state.isCachedCopy = prevConfirmed.isCachedCopy;
+      state.ambiguousCandidates = prevConfirmed.ambiguousCandidates;
+      state.lastEntrypointUri = '';
+      if (data.status) applyStatusFromServer(data.status);
       state.pickerOpen = true;
       showBanner(data.error || t('attachFailed'), 'error');
     }
   } catch (err) {
     if (seq !== state.attachSeq) return;
+    state.filePath = prevConfirmed.filePath;
+    state.fileName = prevConfirmed.fileName;
+    state.isCachedCopy = prevConfirmed.isCachedCopy;
+    state.ambiguousCandidates = prevConfirmed.ambiguousCandidates;
+    state.lastEntrypointUri = '';
     state.pickerOpen = true;
     showBanner(t('callFailed', { err: err?.message || err }), 'error');
   } finally {
@@ -799,19 +824,25 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
 
 async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMeta = {}) {
   if (!fileEntry?.resourceUri && !verifiedLocalPath) {
+    state.busy = false;
     state.pickerOpen = true;
     render();
     return;
   }
   const uri = fileEntry?.resourceUri || verifiedLocalPath;
-  if (state.lastEntrypointUri === uri && (state.busy || state.attached)) {
+  // Deduplicate ONLY genuinely in-flight identical URI; never strand busy=true on retry
+  if (state.inFlightEntrypointUri === uri) {
+    return;
+  }
+  if (state.attached && state.lastEntrypointUri === uri && !state.pickerOpen) {
+    state.busy = false;
+    render();
     return;
   }
 
   // First-run onboarding: ask suite choice before launching on the very first open
   if (state.needsOnboarding && !state.attached) {
     state.onboardingPendingOpen = { type: 'entrypoint', fileEntry, verifiedLocalPath, extraMeta };
-    state.fileName = fileEntry?.name || verifiedLocalPath.split(/[\\/]/).pop() || state.fileName;
     state.busy = false;
     showBanner('', 'info');
     render();
@@ -820,7 +851,6 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
 
   if (!isPaneActuallyVisible()) {
     state.pendingEntrypoint = { fileEntry, verifiedLocalPath, extraMeta };
-    state.fileName = fileEntry?.name || verifiedLocalPath.split(/[\\/]/).pop() || state.fileName;
     state.busy = false;
     state.pickerOpen = false;
     render();
@@ -828,26 +858,26 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
   }
 
   state.pendingEntrypoint = null;
+  state.inFlightEntrypointUri = uri;
   state.lastEntrypointUri = uri;
 
-  if (verifiedLocalPath) {
-    els.pathInput.value = verifiedLocalPath;
-    await openAndAttach(verifiedLocalPath, {
-      autoMount: true,
-      isCachedCopy: Boolean(extraMeta?.isCachedCopy),
-      ambiguousCandidates: extraMeta?.ambiguousCandidates || [],
-    });
-    return;
-  }
-
-  const fileName = fileEntry?.name || 'document';
-  state.busy = true;
-  state.pickerOpen = false;
-  state.fileName = fileName;
-  showBanner(t('openingChat', { name: fileName }), 'info');
-  render();
-
   try {
+    if (verifiedLocalPath) {
+      els.pathInput.value = verifiedLocalPath;
+      await openAndAttach(verifiedLocalPath, {
+        autoMount: true,
+        isCachedCopy: Boolean(extraMeta?.isCachedCopy),
+        ambiguousCandidates: extraMeta?.ambiguousCandidates || [],
+      });
+      return;
+    }
+
+    const fileName = fileEntry?.name || 'document';
+    state.busy = true;
+    state.pickerOpen = false;
+    showBanner(t('openingChat', { name: fileName }), 'info');
+    render();
+
     const loc = await callTool('app_locate_file', { fileName });
     if (loc?.ok && loc.filePath) {
       els.pathInput.value = loc.filePath;
@@ -880,8 +910,12 @@ async function openFromFileEntrypoint(fileEntry, verifiedLocalPath = '', extraMe
     state.busy = false;
     state.pickerOpen = true;
     state.lastEntrypointUri = '';
-    showBanner(t('directOpenFailed', { name: fileName, err: err?.message || err }), 'error');
+    showBanner(t('directOpenFailed', { name: fileEntry?.name || 'document', err: err?.message || err }), 'error');
     render();
+  } finally {
+    if (state.inFlightEntrypointUri === uri) {
+      state.inFlightEntrypointUri = '';
+    }
   }
 }
 
@@ -1058,6 +1092,7 @@ document.querySelectorAll('[data-margin]').forEach((btn) => {
     const nextVal = (state.margins[key] ?? 0) + delta;
     const data = await callTool('app_set_margins', { [key]: nextVal });
     if (data.status) applyStatusFromServer(data.status);
+    if (data.ok === false) showBanner(data.error || t('attachFailed'), 'error');
     render();
   });
 });
@@ -1065,12 +1100,14 @@ document.querySelectorAll('[data-margin]').forEach((btn) => {
 els.btnTuneReset.addEventListener('click', async () => {
   const data = await callTool('app_set_margins', { right: 2, bottom: 2, topExtra: 0 });
   if (data.status) applyStatusFromServer(data.status);
+  if (data.ok === false) showBanner(data.error || t('attachFailed'), 'error');
   render();
 });
 
 async function updatePrefs(patch) {
   const data = await callTool('app_set_prefs', patch);
   if (data.status) applyStatusFromServer(data.status);
+  if (data.ok === false) showBanner(data.error || t('attachFailed'), 'error');
   render();
 }
 
@@ -1285,10 +1322,10 @@ app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
 
 app.ontoolinput = ({ arguments: args }) => {
   if (args?.file?.resourceUri) {
+    const incomingName = args.file.name || 'document';
     state.busy = true;
     state.pickerOpen = false;
-    state.fileName = args.file.name || 'document';
-    showBanner(t('directOpen', { name: state.fileName }), 'info');
+    showBanner(t('directOpen', { name: incomingName }), 'info');
     render();
     if (state.pendingEntrypointTimer) clearTimeout(state.pendingEntrypointTimer);
     const incoming = args.file;
@@ -1299,18 +1336,28 @@ app.ontoolinput = ({ arguments: args }) => {
     return;
   }
   if (args?.filePath) {
+    const incomingName = args.filePath.split(/[\\/]/).pop() || args.filePath;
     state.busy = true;
     state.pickerOpen = false;
     els.pathInput.value = args.filePath;
-    state.fileName = args.filePath.split(/[\\/]/).pop() || args.filePath;
-    showBanner(t('preparingOpen', { name: state.fileName }), 'info');
+    showBanner(t('preparingOpen', { name: incomingName }), 'info');
     render();
   }
 };
 
 app.ontoolresult = (result) => {
   const sc = result?.structuredContent;
-  if (!sc) return;
+  if (!sc) {
+    if (state.pendingEntrypointTimer) {
+      clearTimeout(state.pendingEntrypointTimer);
+      state.pendingEntrypointTimer = null;
+    }
+    if (!state.inFlightEntrypointUri) {
+      state.busy = false;
+      render();
+    }
+    return;
+  }
   if (sc.probe) applyProbeFromServer(sc.probe);
   if (sc.conversationDocs) state.conversationDocs = sc.conversationDocs;
   if (sc.recent) state.recent = sc.recent;
