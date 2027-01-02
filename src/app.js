@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'WPS Embed', version: '1.6.0' }, {});
+const app = new App({ name: 'WPS Embed', version: '1.6.1' }, {});
 
 // Lightweight built-in zh/en i18n dictionary synced with Antigravity hostContext.locale
 const I18N = {
@@ -241,6 +241,7 @@ const state = {
   pendingAttachPath: '',
   pendingAutoMount: false,
   pendingEntrypoint: null,
+  attachSeq: 0,
 };
 
 function t(key, vars = null) {
@@ -696,6 +697,7 @@ async function callTool(name, args = {}) {
 
 async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false, ambiguousCandidates = null } = {}) {
   if (!filePath || !filePath.trim()) return;
+  const seq = ++state.attachSeq;
   const targetPath = filePath.trim();
   state.filePath = targetPath;
   state.fileName = targetPath.split(/[\\/]/).pop() || targetPath;
@@ -743,12 +745,14 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
   try {
     const bounds = getBoundsPayload(true);
     if (!bounds.visible || bounds.paneWidthCss < 140 || bounds.paneHeightCss < 120) {
-      state.pendingAttachPath = targetPath;
-      state.pendingAutoMount = autoMount;
+      if (seq === state.attachSeq) {
+        state.pendingAttachPath = targetPath;
+        state.pendingAutoMount = autoMount;
+      }
       return;
     }
     const data = await callTool('app_attach_file', {
-      filePath: state.filePath,
+      filePath: targetPath,
       paneWidthCss: bounds.paneWidthCss,
       paneHeightCss: bounds.paneHeightCss,
       topBarCss: bounds.topBarCss,
@@ -756,6 +760,7 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       prefer: state.prefer,
       autoMount,
     });
+    if (seq !== state.attachSeq) return;
     if (data.deferred) {
       state.pendingAttachPath = targetPath;
       state.pendingAutoMount = autoMount;
@@ -781,11 +786,14 @@ async function openAndAttach(filePath, { autoMount = false, isCachedCopy = false
       showBanner(data.error || t('attachFailed'), 'error');
     }
   } catch (err) {
+    if (seq !== state.attachSeq) return;
     state.pickerOpen = true;
     showBanner(t('callFailed', { err: err?.message || err }), 'error');
   } finally {
-    state.busy = false;
-    render();
+    if (seq === state.attachSeq) {
+      state.busy = false;
+      render();
+    }
   }
 }
 

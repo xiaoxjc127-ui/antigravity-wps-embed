@@ -90,7 +90,7 @@
 - **办公软件**：
   - **WPS Office**：完整支持上述全部 23 种格式（已真机实测 WPS 12.1）；
   - **Microsoft Office**：完整支持 Word / Excel / PowerPoint 独立文档窗吸附（已真机实测 Office 16）；同时装有 WPS 时支持开局自选优先套件，并可开启“PDF 与 WPS 专属格式自动走 WPS”。
-- **本机运行时**：Node.js `>= 22` + Python `>= 3.9`（仅使用标准库，无需 `pip install`）
+- **本机运行时**：Node.js `>= 22`（推荐 `>= 22.13` 以启用原生 `node:sqlite` 对话索引；`22.0–22.12` 自动降级为目录扫描，不影响启动）+ Python `>= 3.9`（仅使用标准库，无需 `pip install`）
 
 ---
 
@@ -152,7 +152,7 @@ npm run build
 ## 本地调试与自测
 
 ```powershell
-# 运行 MCP 协议与工具链端到端自测（覆盖工具注册、格式路由、缓存副本标识与偏好持久化）
+# 运行自测（无本机 WPS 硬依赖；覆盖纯函数路径/安全清洗/标题匹配/格式路由单测 + MCP 协议与工具契约）
 npm test
 
 # 脱离 Antigravity 单独测试本机 WPS/Office 探测与窗口吸附

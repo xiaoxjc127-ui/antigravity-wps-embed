@@ -5,7 +5,6 @@ import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
-import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -14,6 +13,17 @@ import {
   RESOURCE_MIME_TYPE,
 } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
+import {
+  WPS_EXTS,
+  WPS_EXT_SET,
+  WIN_PATH_RE,
+  isSupportedFileExt,
+  extractSafeBaseName,
+  isPathInsideRoot,
+  fileUriToLocalPath,
+  normalizePath,
+  validateIngestPayload,
+} from './helpers.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,31 +31,22 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const PY_WORKER = path.join(PLUGIN_ROOT, 'server', 'win_embed.py');
 const APP_HTML_PATH = path.join(PLUGIN_ROOT, 'dist', 'app.html');
 const APP_URI = 'ui://wps-embed/app.html';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 
-// All formats WPS Office natively renders & edits cleanly.
-// Strictly excludes Antigravity-native formats (.md, .txt, .json, .yaml, code, images, etc.).
-const WPS_EXTS = [
-  // Word
-  '.docx', '.doc', '.wps', '.rtf', '.odt', '.dotx', '.dot',
-  // Excel / Spreadsheet
-  '.xlsx', '.xls', '.xlsm', '.xlsb', '.et', '.ods', '.csv', '.tsv',
-  // PowerPoint / Presentation
-  '.pptx', '.ppt', '.ppsx', '.pps', '.dps', '.odp',
-  // PDF & Layout
-  '.pdf', '.ofd',
-];
-const WPS_EXT_SET = new Set(WPS_EXTS);
-
-const EXT_GROUP = WPS_EXTS.map((e) => e.slice(1)).join('|');
-const WIN_PATH_RE = new RegExp(
-  `(?:file:\\/\\/\\/)?([A-Za-z]:[\\\\/][^"'\`<>\\r\\n|*?\\t]+?\\.(?:${EXT_GROUP}))(?=$|[\\s"'\`<>()\\[\\]{},;：，。！？])`,
-  'gi'
-);
 const SKIP_DIRS = new Set([
   'node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', '.next', '.nuxt', '.cache',
 ]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+let _sqliteDatabaseSyncPromise = null;
+async function loadDatabaseSync() {
+  if (!_sqliteDatabaseSyncPromise) {
+    _sqliteDatabaseSyncPromise = import('node:sqlite')
+      .then((mod) => mod?.DatabaseSync || null)
+      .catch(() => null);
+  }
+  return _sqliteDatabaseSyncPromise;
+}
 
 function getDataDir() {
   for (const arg of process.argv.slice(2)) {
@@ -78,43 +79,6 @@ async function ensureDataDir() {
   await fsp.mkdir(INGEST_DIR, { recursive: true });
 }
 
-function fileUriToLocalPath(uri) {
-  if (!uri || typeof uri !== 'string') return '';
-  if (!/^file:\/\//i.test(uri)) {
-    if (/^[a-zA-Z]:[\\/]/.test(uri)) return path.resolve(uri);
-    return '';
-  }
-  try {
-    const normalized = uri.replace(/^file:\/\/\/([A-Za-z])%3A/i, 'file:///$1:');
-    return fileURLToPath(normalized);
-  } catch {
-    try {
-      let p = decodeURIComponent(uri.replace(/^file:\/\/(?:localhost)?\/?/i, ''));
-      p = p.replace(/\//g, '\\');
-      if (/^\\[A-Za-z]:/.test(p)) p = p.slice(1);
-      return path.resolve(p);
-    } catch {
-      return '';
-    }
-  }
-}
-
-function normalizePath(p) {
-  if (!p || typeof p !== 'string') return '';
-  let s = p.trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    s = s.slice(1, -1).trim();
-  }
-  if (/^file:\/\//i.test(s)) {
-    const local = fileUriToLocalPath(s);
-    if (local) s = local;
-  }
-  if (s.startsWith('~')) {
-    s = path.join(os.homedir(), s.slice(1));
-  }
-  return path.resolve(s);
-}
-
 // ---------------------------------------------------------------------------
 // Conversation Context & Original Local File Locator
 // (Ensures clicking a chat link with opaque antigravity-file:// opens the REAL disk file!)
@@ -144,31 +108,34 @@ function readAnnotationMeta(convId) {
   }
 }
 
-function listRecentConversations() {
+async function listRecentConversations() {
   const results = [];
   if (fs.existsSync(SUMMARIES_DB_PATH)) {
-    let db;
-    try {
-      db = new DatabaseSync(SUMMARIES_DB_PATH, { readOnly: true });
-      const rows = db.prepare(
-        `SELECT conversation_id, workspace_uris, last_modified_time
-         FROM conversation_summaries
-         WHERE parent_conversation_id = ''
-         ORDER BY last_modified_time DESC
-         LIMIT 15`
-      ).all();
-      for (const r of rows) {
-        const id = String(r.conversation_id || '');
-        if (!id) continue;
-        const ann = readAnnotationMeta(id);
-        const workspaceDir = parseWorkspaceUris(r.workspace_uris);
-        const updateMs = Date.parse(String(r.last_modified_time || '')) || 0;
-        results.push({ id, workspaceDir, updateMs, lastViewMs: ann.lastViewMs || 0 });
+    const DatabaseSync = await loadDatabaseSync();
+    if (DatabaseSync) {
+      let db;
+      try {
+        db = new DatabaseSync(SUMMARIES_DB_PATH, { readOnly: true });
+        const rows = db.prepare(
+          `SELECT conversation_id, workspace_uris, last_modified_time
+           FROM conversation_summaries
+           WHERE parent_conversation_id = ''
+           ORDER BY last_modified_time DESC
+           LIMIT 15`
+        ).all();
+        for (const r of rows) {
+          const id = String(r.conversation_id || '');
+          if (!id) continue;
+          const ann = readAnnotationMeta(id);
+          const workspaceDir = parseWorkspaceUris(r.workspace_uris);
+          const updateMs = Date.parse(String(r.last_modified_time || '')) || 0;
+          results.push({ id, workspaceDir, updateMs, lastViewMs: ann.lastViewMs || 0 });
+        }
+      } catch {
+        // ignore db read errors and fall back to BRAIN_ROOT scan
+      } finally {
+        try { db?.close(); } catch { /* ignore */ }
       }
-    } catch {
-      // ignore db read errors
-    } finally {
-      try { db?.close(); } catch { /* ignore */ }
     }
   }
 
@@ -260,7 +227,7 @@ async function extractDocsFromConversation(convId) {
 }
 
 async function resolveConversationContext() {
-  const convs = listRecentConversations();
+  const convs = await listRecentConversations();
   const active = convs[0] || null;
   const workspaceDir = active?.workspaceDir || '';
   const docs = active ? await extractDocsFromConversation(active.id) : [];
@@ -302,14 +269,17 @@ async function searchFilesInDir(rootDir, targetLower, maxDepth = 3, maxVisited =
 }
 
 async function locateLocalFileWithMeta(fileName, convCtx = null) {
-  if (!fileName) return { filePath: '', ambiguousCandidates: [] };
-  const target = path.basename(fileName).toLowerCase();
+  const safeName = extractSafeBaseName(fileName);
+  if (!safeName || !isSupportedFileExt(safeName)) {
+    return { filePath: '', ambiguousCandidates: [] };
+  }
+  const target = safeName.toLowerCase();
 
   const dedupe = (arr) => {
     const seen = new Set();
     const out = [];
     for (const p of arr) {
-      if (!p || !fs.existsSync(p)) continue;
+      if (!p || !isSupportedFileExt(p) || !fs.existsSync(p)) continue;
       const norm = path.resolve(p);
       const key = norm.toLowerCase();
       if (!seen.has(key)) {
@@ -364,8 +334,10 @@ async function locateLocalFileWithMeta(fileName, convCtx = null) {
 
   const found = [];
   for (const d of searchRoots) {
-    const direct = path.join(d, fileName);
-    if (fs.existsSync(direct)) found.push(direct);
+    const direct = path.join(d, safeName);
+    if (isPathInsideRoot(direct, d) && isSupportedFileExt(direct) && fs.existsSync(direct)) {
+      found.push(direct);
+    }
   }
   for (const d of searchRoots) {
     const hits = await searchFilesInDir(d, target, d === ctx.workspaceDir ? 4 : 2, 220, 5);
@@ -648,8 +620,11 @@ registerAppTool(
 
     // 1. Direct file:// URI -> local path; 2. Else locate real path via active conversation/workspace
     let localPath = fileUriToLocalPath(resourceUri);
+    if (localPath && (!fs.existsSync(localPath) || !isSupportedFileExt(localPath))) {
+      localPath = '';
+    }
     let ambiguousCandidates = [];
-    if (!localPath || !fs.existsSync(localPath)) {
+    if (!localPath) {
       const located = await locateLocalFileWithMeta(name, convCtx);
       localPath = located.filePath;
       ambiguousCandidates = located.ambiguousCandidates;
@@ -717,31 +692,38 @@ registerAppTool(
     const convCtx = await resolveConversationContext();
     const norm = args.filePath ? normalizePath(args.filePath) : '';
     const exists = Boolean(norm && fs.existsSync(norm));
+    const supported = Boolean(exists && isSupportedFileExt(norm));
     const probe = await worker.call('probe', {}, 8000);
     const recent = await readRecent();
-    const dir = exists ? path.dirname(norm) : (args.directory || convCtx.workspaceDir || '');
+    const dir = supported ? path.dirname(norm) : (args.directory || convCtx.workspaceDir || '');
     const listing = await listDirectory(dir || undefined).catch(() => null);
+    let errorMsg = '';
+    if (args.filePath && !exists) {
+      errorMsg = `文件不存在: ${args.filePath}`;
+    } else if (exists && !supported) {
+      errorMsg = `不支持的文件格式: ${path.extname(norm) || '(无扩展名)'}（仅支持 ${WPS_EXTS.length} 种 Office / PDF / OFD / CSV 格式）`;
+    }
     return {
       content: [
         {
           type: 'text',
-          text: exists
+          text: supported
             ? `已在右侧栏打开 WPS 嵌入面板并直接加载 ${path.basename(norm)}。`
-            : '已在右侧栏打开 WPS 嵌入面板，可选择本地文档进行吸附预览与编辑。',
+            : (errorMsg || '已在右侧栏打开 WPS 嵌入面板，可选择本地文档进行吸附预览与编辑。'),
         },
       ],
       structuredContent: {
-        mode: exists ? 'file' : 'browse',
-        filePath: exists ? norm : '',
-        fileName: exists ? path.basename(norm) : '',
-        isCachedCopy: isCachedIngestPath(norm),
+        mode: supported ? 'file' : 'browse',
+        filePath: supported ? norm : '',
+        fileName: supported ? path.basename(norm) : '',
+        isCachedCopy: supported ? isCachedIngestPath(norm) : false,
         prefer: args.prefer || (probe?.preferredSuite === 'office' ? 'office' : 'wps'),
         probe,
         conversationDocs: convCtx.docs,
         recent,
         listing,
         quickDirs: getQuickDirs(dir, convCtx.workspaceDir),
-        error: args.filePath && !exists ? `文件不存在: ${args.filePath}` : '',
+        error: errorMsg,
       },
     };
   }
@@ -823,11 +805,22 @@ registerAppTool(
   },
   async ({ fileName, base64 }) => {
     try {
+      const checked = validateIngestPayload(fileName, base64);
+      if (!checked.ok) {
+        return {
+          content: [{ type: 'text', text: checked.error }],
+          structuredContent: { ok: false, error: checked.error },
+        };
+      }
       await ensureDataDir();
-      const safeName = path.basename(fileName || 'document.docx').replace(/[<>:"/\\|?*]/g, '_');
-      const outPath = path.join(INGEST_DIR, safeName);
-      const buf = Buffer.from(base64, 'base64');
-      await fsp.writeFile(outPath, buf);
+      const outPath = path.join(INGEST_DIR, checked.safeName);
+      if (!isPathInsideRoot(outPath, INGEST_DIR)) {
+        return {
+          content: [{ type: 'text', text: 'Invalid cache target path' }],
+          structuredContent: { ok: false, error: '非法缓存路径。' },
+        };
+      }
+      await fsp.writeFile(outPath, checked.buf);
       return {
         content: [{ type: 'text', text: outPath }],
         structuredContent: { ok: true, filePath: outPath, isCachedCopy: true },
@@ -864,6 +857,14 @@ registerAppTool(
       return {
         content: [{ type: 'text', text: 'File not found' }],
         structuredContent: { ok: false, error: `文件不存在: ${params.filePath}` },
+      };
+    }
+    if (!isSupportedFileExt(norm)) {
+      const ext = path.extname(norm) || '(无扩展名)';
+      const errMsg = `不支持的文件格式: ${ext}（仅支持 ${WPS_EXTS.length} 种 Office / PDF / OFD / CSV 格式）`;
+      return {
+        content: [{ type: 'text', text: errMsg }],
+        structuredContent: { ok: false, error: errMsg },
       };
     }
     const res = await worker.call('attach', {

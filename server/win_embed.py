@@ -810,6 +810,62 @@ def normalize_host_title(title):
     return re.sub(r"\s+", " ", s).strip()
 
 
+_TITLE_PREFIX_RE = re.compile(r"^(?:(?:\[[^\]]+\]|【[^】]+】|\(\d+\)|[\*•●◦])\s*)+")
+
+
+def is_supported_ext(file_path):
+    """Return True iff file_path ends with one of the 23 supported Office/PDF/OFD/CSV extensions."""
+    ext = os.path.splitext(str(file_path or ""))[1].lower()
+    return ext in EXT_TO_APP
+
+
+def resolve_suite_order(ext, eff_prefer, has_wps, has_office, pdf_prefer_wps=True):
+    """Pure routing helper returning (suite_order_list, error_message)."""
+    ext_l = str(ext or "").lower()
+    if ext_l not in EXT_TO_APP:
+        return [], f"不支持的文件格式: {ext_l or '(无扩展名)'}（仅支持 {len(EXT_TO_APP)} 种 Office / PDF / OFD / CSV 格式）。"
+    if ext_l in WPS_ONLY_EXTS:
+        if not has_wps:
+            return [], f"格式 {ext_l} 为 WPS 专属格式，当前未在本机检测到 WPS Office。"
+        return ["wps"], ""
+    if ext_l in PDF_EXTS and eff_prefer == "office" and pdf_prefer_wps and has_wps:
+        return ["wps", "office"], ""
+    if eff_prefer == "office":
+        return ["office", "wps"], ""
+    return ["wps", "office"], ""
+
+
+def title_matches_document(title, file_name, allow_stem_fallback=True):
+    """
+    Strictly check whether a WPS/Office window title represents `file_name`.
+    - Exact filename (with extension) must match on clean token boundaries (rejects my_report.docx, report.docx.bak).
+    - Stem-only fallback (for Office/Explorer hiding extensions) is disabled for short stems (<3 chars)
+      and requires the stem to anchor at the start of the document title followed by a clean suite/status separator.
+    """
+    if not title or not file_name:
+        return False
+    title_l = str(title).strip().lower()
+    fname_l = os.path.basename(str(file_name)).strip().lower()
+    if not title_l or not fname_l:
+        return False
+
+    # 1. Exact filename with extension on clean boundaries
+    exact_pat = r"(?:^|[\s\[\(（【「/\\])" + re.escape(fname_l) + r"(?=$|[\s\]\)）】」\(\[（【])"
+    if re.search(exact_pat, title_l):
+        return True
+
+    if not allow_stem_fallback:
+        return False
+
+    # 2. Stem-only fallback: disabled for short stems (< 3 chars) to prevent '1.xlsx'/'a.docx' hijacking
+    stem_l = os.path.splitext(fname_l)[0].strip()
+    if len(stem_l) < 3:
+        return False
+    stripped_title = _TITLE_PREFIX_RE.sub("", title_l).strip()
+    stem_pat = r"^" + re.escape(stem_l) + r"(?:$|\s+[-—–]|\s*[\(\[（【])"
+    return bool(re.match(stem_pat, stripped_title))
+
+
 def _build_cmd_from_template(template, file_path):
     """Parse a Windows registry shell\\open\\command template and substitute %1 with file_path."""
     if not template:
@@ -1378,7 +1434,7 @@ class DockController:
             self._close_targets_on_host_exit_locked()
 
     def _close_targets_on_host_exit_locked(self):
-        """Immediately close docked WPS/Office windows when Antigravity exits (no desktop flash)."""
+        """Restore owner/visibility before posting WM_CLOSE so canceling a Save prompt never leaves an invisible window."""
         hwnds = set(self.saved_states.keys())
         if self.target_hwnd:
             hwnds.add(self.target_hwnd)
@@ -1387,16 +1443,35 @@ class DockController:
             if not hwnd or not user32.IsWindow(hwnd):
                 continue
             try:
-                self._hide_shadow_companions_locked(hwnd)
-                if user32.IsWindowVisible(hwnd):
-                    user32.ShowWindow(hwnd, SW_HIDE)
                 if state:
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(state["owner"]))
-                    if self.target_suite != "wps":
-                        SetWindowLongPtrW(hwnd, GWL_STYLE, LONG_PTR(state["style"] & ~WS_VISIBLE))
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, LONG_PTR(state["exstyle"]))
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, LONG_PTR(state["style"] | WS_VISIBLE))
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, LONG_PTR(state["exstyle"]))
+                    r = state.get("rect")
+                    if r:
+                        x, y, r_right, r_bottom = r
+                        w = max(600, r_right - x)
+                        h = max(400, r_bottom - y)
+                        user32.SetWindowPos(
+                            hwnd, HWND_NOTOPMOST, x, y, w, h,
+                            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        )
+                    else:
+                        user32.SetWindowPos(
+                            hwnd, HWND_NOTOPMOST, 120, 80, 1080, 760,
+                            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        )
                 else:
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, LONG_PTR(0))
+                    cur_style = int(GetWindowLongPtrW(hwnd, GWL_STYLE))
+                    restore_bits = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_VISIBLE
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, LONG_PTR(cur_style | restore_bits))
+                    user32.SetWindowPos(
+                        hwnd, HWND_NOTOPMOST, 120, 80, 1080, 760,
+                        SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    )
+                user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+                self._restore_shadow_companions_locked(hwnd)
                 user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
             except Exception:
                 pass
@@ -1728,26 +1803,18 @@ class DockController:
             return None, "", f"文件不存在: {file_path}"
 
         ext = os.path.splitext(file_path)[1].lower()
-        kind = EXT_TO_APP.get(ext, "word")
+        if ext not in EXT_TO_APP:
+            return None, "", f"不支持的文件格式: {ext or '(无扩展名)'}（仅支持 {len(EXT_TO_APP)} 种 Office / PDF / OFD / CSV 格式）。"
+        kind = EXT_TO_APP[ext]
         file_name = os.path.basename(file_path)
-        file_stem = os.path.splitext(file_name)[0].lower()
 
         wps = detect_wps()
         office = detect_office()
 
         eff_prefer = prefer if prefer in ("wps", "office") else self._effective_preferred_suite(wps, office)
-
-        # Smart format routing:
-        # 1. WPS-exclusive formats (.wps/.et/.dps/.ofd) ALWAYS require WPS
-        if ext in WPS_ONLY_EXTS:
-            if not wps:
-                return None, "", f"格式 {ext} 为 WPS 专属格式，当前未在本机检测到 WPS Office。"
-            order = ["wps"]
-        # 2. PDF when Office is preferred: route to WPS if pdf_prefer_wps is enabled & WPS is available
-        elif ext in PDF_EXTS and eff_prefer == "office" and self.pdf_prefer_wps and wps:
-            order = ["wps", "office"]
-        else:
-            order = ["wps", "office"] if eff_prefer != "office" else ["office", "wps"]
+        order, route_err = resolve_suite_order(ext, eff_prefer, bool(wps), bool(office), self.pdf_prefer_wps)
+        if route_err:
+            return None, "", route_err
 
         chosen_suite = ""
         cmd = None
@@ -1807,37 +1874,44 @@ class DockController:
                     return False
             return True
 
-        # Fast path 1: reuse alive docked window if this exact file is already open in it
+        # Fast path 1: reuse alive docked window ONLY if this exact file path is already open in it
         if (
             self.target_hwnd
             and user32.IsWindow(self.target_hwnd)
             and self.target_suite == chosen_suite
-            and (
-                (self.target_file and os.path.abspath(self.target_file).lower() == file_path.lower())
-                or (file_stem and file_stem in get_window_text(self.target_hwnd).lower())
-            )
+            and self.target_file
+            and os.path.abspath(self.target_file).lower() == file_path.lower()
         ):
             if chosen_suite != "office" or not expected_office_class or get_window_class(self.target_hwnd) == expected_office_class:
                 return self.target_hwnd, chosen_suite, ""
 
-        # Fast path 2: reuse alive user-detached window (even if minimized!) without relaunching (0 flash!)
+        # Fast path 2: reuse alive user-detached window ONLY if this exact file path matches
         if (
             self.detached_hwnd
             and user32.IsWindow(self.detached_hwnd)
             and self.detached_suite == chosen_suite
-            and (
-                (self.detached_file and os.path.abspath(self.detached_file).lower() == file_path.lower())
-                or (file_stem and file_stem in get_window_text(self.detached_hwnd).lower())
-            )
+            and self.detached_file
+            and os.path.abspath(self.detached_file).lower() == file_path.lower()
         ):
             if chosen_suite != "office" or not expected_office_class or get_window_class(self.detached_hwnd) == expected_office_class:
                 return self.detached_hwnd, chosen_suite, ""
 
+        # Track HWNDs known to hold a *different* file path (e.g. same basename in another directory)
+        excluded_diff_path_hwnds = set()
+        if self.target_hwnd and self.target_file and os.path.abspath(self.target_file).lower() != file_path.lower():
+            excluded_diff_path_hwnds.add(self.target_hwnd)
+        if self.detached_hwnd and self.detached_file and os.path.abspath(self.detached_file).lower() != file_path.lower():
+            excluded_diff_path_hwnds.add(self.detached_hwnd)
+
         before_windows = {w["hwnd"]: w for w in list_visible_windows() if is_valid_suite_window(w)}
 
-        # Check if the file is ALREADY open in an existing window (including minimized windows!)
+        # Check if the file is ALREADY open in an existing window (strict title match; short stems disabled)
         for hwnd, w in before_windows.items():
-            if file_stem and file_stem in w["title"].lower() and (w["iconic"] or (w["width"] >= 400 and w["height"] >= 300)):
+            if hwnd in excluded_diff_path_hwnds:
+                continue
+            if title_matches_document(w["title"], file_name, allow_stem_fallback=True) and (
+                w["iconic"] or (w["width"] >= 400 and w["height"] >= 300)
+            ):
                 return hwnd, chosen_suite, ""
 
         # If we already have a docked WPS window alive, launching via WPS will open a new tab inside it
@@ -1847,6 +1921,9 @@ class DockController:
             and self.target_hwnd
             and user32.IsWindow(self.target_hwnd)
         )
+
+        if self._stop_event.is_set() or (self.host_hwnd and not user32.IsWindow(self.host_hwnd)):
+            return None, chosen_suite, "宿主窗口已关闭或服务正在退出，已中止加载。"
 
         try:
             subprocess.Popen(
@@ -1858,12 +1935,19 @@ class DockController:
         except Exception as e:
             return None, chosen_suite, f"启动 {chosen_suite.upper()} 失败: {e}"
 
-        deadline = time.time() + 18.0
+        start_ts = time.time()
+        deadline = start_ts + 18.0
         fallback_new_hwnd = None
         fallback_changed_hwnd = None
+        fallback_exact_existing_hwnd = None
 
         while time.time() < deadline:
-            time.sleep(0.18)
+            if self._stop_event.is_set() or (self.host_hwnd and not user32.IsWindow(self.host_hwnd)):
+                return None, chosen_suite, "宿主窗口已关闭或服务正在退出，已中止加载。"
+            if self._stop_event.wait(0.18):
+                return None, chosen_suite, "服务正在退出，已中止窗口捕获。"
+
+            elapsed = time.time() - start_ts
             now_windows = [w for w in list_visible_windows() if is_valid_suite_window(w)]
             for w in now_windows:
                 if w["width"] < 380 or w["height"] < 260:
@@ -1871,26 +1955,34 @@ class DockController:
                 exstyle = int(GetWindowLongPtrW(w["hwnd"], GWL_EXSTYLE))
                 if exstyle & WS_EX_TOOLWINDOW:
                     continue
-                title_l = w["title"].lower()
                 is_new = w["hwnd"] not in before_windows
                 title_changed = (not is_new) and (w["title"] != before_windows[w["hwnd"]]["title"])
 
-                # Best match: title contains filename stem
-                if file_stem and file_stem in title_l:
-                    time.sleep(0.25)
+                # Best match: a newly spawned or title-updated window strictly matching the target document
+                if (is_new or title_changed) and title_matches_document(w["title"], file_name, allow_stem_fallback=True):
+                    if self._stop_event.wait(0.25):
+                        return None, chosen_suite, "服务正在退出，已中止窗口捕获。"
                     return w["hwnd"], chosen_suite, ""
 
                 if is_new and fallback_new_hwnd is None:
                     fallback_new_hwnd = w["hwnd"]
                 if title_changed and fallback_changed_hwnd is None:
                     fallback_changed_hwnd = w["hwnd"]
+                if (
+                    not is_new
+                    and elapsed >= 1.0
+                    and w["hwnd"] not in excluded_diff_path_hwnds
+                    and fallback_exact_existing_hwnd is None
+                    and title_matches_document(w["title"], file_name, allow_stem_fallback=False)
+                ):
+                    fallback_exact_existing_hwnd = w["hwnd"]
 
-            # If we already had a docked WPS window and waited >2.5s, WPS likely opened a tab in it
-            if existing_docked_wps and (deadline - time.time()) < 15.0:
+            # If we already had a docked WPS window and waited >3.0s, WPS likely opened a tab in it
+            if existing_docked_wps and elapsed >= 3.0:
                 if user32.IsWindow(self.target_hwnd):
                     return self.target_hwnd, "wps", ""
 
-        chosen_hwnd = fallback_new_hwnd or fallback_changed_hwnd
+        chosen_hwnd = fallback_new_hwnd or fallback_changed_hwnd or fallback_exact_existing_hwnd
         if not chosen_hwnd and existing_docked_wps and user32.IsWindow(self.target_hwnd):
             chosen_hwnd = self.target_hwnd
         if not chosen_hwnd:
@@ -1909,6 +2001,9 @@ class DockController:
 
     def attach_file(self, file_path, pane_w_css=None, pane_h_css=None, top_bar_css=40, dpr=1.0, prefer=None, auto_mount=False):
         norm_target = os.path.abspath(file_path) if file_path else ""
+        if not norm_target or not is_supported_ext(norm_target):
+            ext = os.path.splitext(norm_target)[1].lower() if norm_target else ""
+            return {"ok": False, "error": f"不支持的文件格式: {ext or '(无扩展名)'}（仅支持 {len(EXT_TO_APP)} 种 Office / PDF / OFD / CSV 格式）。"}
         with self.lock:
             # If Antigravity remounted the iframe on conversation switch-back, NEVER forcibly re-dock or flash
             # a document that the user explicitly detached (Dock: OFF or WPS Maximize)!
@@ -1955,6 +2050,8 @@ class DockController:
             return {"ok": False, "error": err, "suite": suite}
 
         with self.lock:
+            if self._stop_event.is_set() or (self.host_hwnd and not user32.IsWindow(self.host_hwnd)):
+                return {"ok": False, "error": "宿主窗口已关闭或服务正在退出，已取消吸附。", "suite": suite}
             # If switching from a different HWND, restore the previous one first
             if self.target_hwnd and self.target_hwnd != hwnd and user32.IsWindow(self.target_hwnd):
                 self._restore_hwnd_locked(self.target_hwnd)

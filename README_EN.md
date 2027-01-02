@@ -90,7 +90,7 @@ Web-based Office viewers (`docx-preview`, SheetJS, PDF.js) inside Electron side 
 - **Office Suite**:
   - **WPS Office**: Full support for all 23 formats (verified on WPS 12.1);
   - **Microsoft Office**: Full per-document window docking for Word, Excel, and PowerPoint (verified on Office 16); when both suites are installed, choose your preferred default on first launch with optional WPS routing for `.pdf` and WPS-only formats.
-- **Local Runtimes**: Node.js `>= 22` and Python `>= 3.9` (standard library only — no `pip install` needed)
+- **Local Runtimes**: Node.js `>= 22` (`>= 22.13` recommended for built-in `node:sqlite` conversation indexing; `22.0–22.12` automatically falls back to directory scanning) and Python `>= 3.9` (standard library only — no `pip install` needed)
 
 ---
 
